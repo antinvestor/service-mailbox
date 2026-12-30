@@ -180,7 +180,7 @@ func (e *Engine) markConnectionError(ctx context.Context, conn *models.Connectio
 		fields["status"] = status
 		conn.Status = status
 	}
-	if err := e.Store.UpdateConnection(ctx, conn.ID, now, fields); err != nil {
+	if err := e.Store.UpdateConnection(e.sys(ctx, "mark connection error"), conn.ID, now, fields); err != nil {
 		_ = err
 	}
 	conn.LastErrorCode = code
