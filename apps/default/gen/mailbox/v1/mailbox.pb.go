@@ -7,7 +7,7 @@
 package mailboxv1
 
 import (
-	_ "github.com/antinvestor/common/v3/v1"
+	_ "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	structpb "google.golang.org/protobuf/types/known/structpb"

@@ -3,12 +3,19 @@
 version: v2
 managed:
   enabled: true
-  disable:
-    - module: buf.build/bufbuild/protovalidate
-    - module: buf.build/antinvestor/common
+  # Resolve imported common protos to the BSR-generated Go package the apps use,
+  # not the module's legacy go_package (github.com/antinvestor/common/v3/v1),
+  # which registers the same common/v1/common.proto and conflicts at init.
   override:
-    - file_option: go_package_prefix
-      value: github.com/antinvestor/service-mailbox/apps/default/gen
+    - file_option: go_package
+      module: buf.build/antinvestor/common
+      value: buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1;commonv1
+    - file_option: go_package
+      module: buf.build/bufbuild/protovalidate
+      value: buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate;validate
+    - file_option: go_package
+      module: buf.build/gnostic/gnostic
+      value: buf.build/gen/go/gnostic/gnostic/protocolbuffers/go/gnostic/openapi/v3;openapiv3
 plugins:
   - remote: buf.build/protocolbuffers/go:v1.36.12
     out: ../apps/default/gen
