@@ -1,0 +1,413 @@
+syntax = "proto3";
+
+package mailbox.v1;
+
+import "common/v1/permissions.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/antinvestor/service-mailbox/apps/default/gen/mailbox/v1;mailboxv1";
+
+// Provider is the source of a connected mailbox.
+enum Provider {
+  PROVIDER_UNSPECIFIED = 0;
+  PROVIDER_GMAIL = 1;
+  PROVIDER_MICROSOFT = 2;
+  PROVIDER_FORWARDING = 3;
+}
+
+// ConnectionStatus is the lifecycle state of one connected mailbox.
+enum ConnectionStatus {
+  CONNECTION_STATUS_UNSPECIFIED = 0;
+  CONNECTION_STATUS_PENDING = 1;
+  CONNECTION_STATUS_ACTIVE = 2;
+  CONNECTION_STATUS_PAUSED = 3;
+  CONNECTION_STATUS_ERROR = 4;
+  CONNECTION_STATUS_REVOKED = 5;
+}
+
+// GrantStatus is the lifecycle state of a consumer's access grant.
+enum GrantStatus {
+  GRANT_STATUS_UNSPECIFIED = 0;
+  GRANT_STATUS_ACTIVE = 1;
+  GRANT_STATUS_REVOKED = 2;
+  GRANT_STATUS_EXPIRED = 3;
+}
+
+// MessageDirection is the direction of a message relative to the mailbox.
+enum MessageDirection {
+  MESSAGE_DIRECTION_UNSPECIFIED = 0;
+  MESSAGE_DIRECTION_INBOUND = 1;
+  MESSAGE_DIRECTION_OUTBOUND = 2;
+}
+
+// EventType is the generic mailbox stream event kind.
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  EVENT_TYPE_CONNECTION_CONNECTED = 1;
+  EVENT_TYPE_CONNECTION_DISCONNECTED = 2;
+  EVENT_TYPE_CONNECTION_PAUSED = 3;
+  EVENT_TYPE_CONNECTION_RESUMED = 4;
+  EVENT_TYPE_MESSAGE_RECEIVED = 5;
+  EVENT_TYPE_MESSAGE_UPDATED = 6;
+  EVENT_TYPE_MESSAGE_DELETED = 7;
+}
+
+// MailboxGrant is one consumer service's user-granted access to a connection.
+message MailboxGrant {
+  string id = 1;
+  string connection_id = 2;
+  string consumer = 3;
+  string purpose = 4;
+  repeated string scopes = 5;
+  GrantStatus status = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp revoked_at = 8;
+}
+
+// MailboxConnection is one connected mailbox owned by a user profile.
+message MailboxConnection {
+  string id = 1;
+  string profile_id = 2;
+  Provider provider = 3;
+  string address = 4;
+  ConnectionStatus status = 5;
+  repeated string provider_scopes = 6;
+  int32 backfill_window_days = 7;
+  google.protobuf.Timestamp last_sync_at = 8;
+  string last_error_code = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+  bool verified = 12;
+}
+
+// MailboxMessage is normalized message metadata. body_text is populated only by
+// GetMessage when include_body is true and the body cache is available.
+message MailboxMessage {
+  string id = 1;
+  string connection_id = 2;
+  string profile_id = 3;
+  string provider_message_id = 4;
+  string thread_id = 5;
+  MessageDirection direction = 6;
+  string from_address = 7;
+  repeated string to_addresses = 8;
+  repeated string cc_addresses = 9;
+  string subject = 10;
+  string snippet = 11;
+  repeated string labels = 12;
+  int32 attachment_count = 13;
+  google.protobuf.Timestamp received_at = 14;
+  google.protobuf.Timestamp updated_at = 15;
+  string body_text = 16;
+  bool deleted = 17;
+}
+
+// MailboxEvent is one ordered, idempotent event on a connection's stream.
+message MailboxEvent {
+  string id = 1;
+  int64 sequence = 2;
+  EventType type = 3;
+  string connection_id = 4;
+  string profile_id = 5;
+  string message_id = 6;
+  string thread_id = 7;
+  google.protobuf.Timestamp occurred_at = 8;
+  string dedupe_key = 9;
+  google.protobuf.Struct data = 10;
+}
+
+// StartConnectionRequest begins a provider consent flow. The OAuth callback is
+// served by the service at /mailbox/oauth/callback; forwarding providers return
+// a forwarding address instead of an authorization URL.
+message StartConnectionRequest {
+  Provider provider = 1;
+  string return_url = 2;
+  string consumer = 3;
+  string purpose = 4;
+  // Supported scopes: mailbox.connections.read, mailbox.messages.read,
+  // mailbox.events.consume. Empty means all three.
+  repeated string scopes = 5;
+  int32 backfill_window_days = 6;
+  string login_hint = 7;
+  // profile_id identifies the target user when a service account starts a
+  // connection on their behalf.
+  string profile_id = 8;
+}
+
+message StartConnectionResponse {
+  string authorization_url = 1;
+  string state = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  string connection_id = 4;
+  string forwarding_address = 5;
+}
+
+message ListConnectionsRequest {
+  string profile_id = 1;
+  bool include_revoked = 2;
+}
+
+message ListConnectionsResponse {
+  repeated MailboxConnection connections = 1;
+}
+
+message GetConnectionRequest {
+  string connection_id = 1;
+}
+
+message GetConnectionResponse {
+  MailboxConnection connection = 1;
+}
+
+message PauseConnectionRequest {
+  string connection_id = 1;
+}
+
+message PauseConnectionResponse {
+  MailboxConnection connection = 1;
+}
+
+message ResumeConnectionRequest {
+  string connection_id = 1;
+}
+
+message ResumeConnectionResponse {
+  MailboxConnection connection = 1;
+}
+
+message DisconnectConnectionRequest {
+  string connection_id = 1;
+}
+
+message DisconnectConnectionResponse {
+  MailboxConnection connection = 1;
+}
+
+message ListGrantsRequest {
+  string profile_id = 1;
+  string connection_id = 2;
+}
+
+message ListGrantsResponse {
+  repeated MailboxGrant grants = 1;
+}
+
+message RevokeGrantRequest {
+  string grant_id = 1;
+}
+
+message RevokeGrantResponse {
+  MailboxGrant grant = 1;
+}
+
+// ListMessages returns normalized message metadata for connections the caller
+// may read.
+message ListMessagesRequest {
+  string profile_id = 1;
+  repeated string connection_ids = 2;
+  int32 limit = 3;
+  string cursor = 4;
+}
+
+message ListMessagesResponse {
+  repeated MailboxMessage messages = 1;
+  string next_cursor = 2;
+}
+
+message GetMessageRequest {
+  string message_id = 1;
+  bool include_body = 2;
+}
+
+message GetMessageResponse {
+  MailboxMessage message = 1;
+}
+
+message ListThreadMessagesRequest {
+  string connection_id = 1;
+  string thread_id = 2;
+  int32 limit = 3;
+}
+
+message ListThreadMessagesResponse {
+  repeated MailboxMessage messages = 1;
+}
+
+// ListEvents is the pull-based consumer stream. Events are ordered per profile
+// and only events on connections granted to the caller are returned.
+message ListEventsRequest {
+  string profile_id = 1;
+  string connection_id = 2;
+  int64 after_sequence = 3;
+  int32 limit = 4;
+}
+
+message ListEventsResponse {
+  repeated MailboxEvent events = 1;
+  int64 next_sequence = 2;
+}
+
+message IngestForwardingMessageRequest {
+  string forwarding_address = 1;
+  string provider_message_id = 2;
+  string thread_id = 3;
+  string from_address = 4;
+  repeated string to_addresses = 5;
+  repeated string cc_addresses = 6;
+  string subject = 7;
+  string snippet = 8;
+  string body_text = 9;
+  google.protobuf.Timestamp received_at = 10;
+  string message_id = 11;
+}
+
+message IngestForwardingMessageResponse {
+  MailboxMessage message = 1;
+  bool duplicate = 2;
+}
+
+message ExportProfileDataRequest {
+  string profile_id = 1;
+}
+
+message ExportProfileDataResponse {
+  string profile_id = 1;
+  repeated MailboxConnection connections = 2;
+  repeated MailboxGrant grants = 3;
+  repeated MailboxMessage messages = 4;
+  repeated MailboxEvent events = 5;
+}
+
+message DeleteProfileDataRequest {
+  string profile_id = 1;
+}
+
+message DeleteProfileDataResponse {
+  int32 connections = 1;
+  int32 grants = 2;
+  int32 messages = 3;
+  int32 events = 4;
+}
+
+// MailboxService is the single API for mailbox owners and consumer services.
+service MailboxService {
+  option (common.v1.service_permissions) = {
+    namespace: "service_mailbox"
+    permissions: [
+      "connection_manage",
+      "message_view",
+      "message_stream_consume",
+      "consumer_grant_manage",
+      "forwarding_ingest",
+      "profile_data_manage",
+      "sync_run"
+    ]
+    role_bindings: [
+      {
+        role: ROLE_MEMBER
+        permissions: [
+          "connection_manage",
+          "message_view",
+          "message_stream_consume",
+          "consumer_grant_manage",
+          "profile_data_manage"
+        ]
+      },
+      {
+        role: ROLE_SERVICE
+        permissions: [
+          "connection_manage",
+          "message_view",
+          "message_stream_consume",
+          "consumer_grant_manage",
+          "forwarding_ingest",
+          "profile_data_manage",
+          "sync_run"
+        ]
+      },
+      {
+        role: ROLE_OWNER
+        permissions: [
+          "connection_manage",
+          "message_view",
+          "message_stream_consume",
+          "consumer_grant_manage",
+          "forwarding_ingest",
+          "profile_data_manage",
+          "sync_run"
+        ]
+      }
+    ]
+  };
+  rpc StartConnection(StartConnectionRequest) returns (StartConnectionResponse) {
+    option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
+  }
+  rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse) {
+    option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
+  }
+  rpc GetConnection(GetConnectionRequest) returns (GetConnectionResponse) {
+    option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
+  }
+  rpc PauseConnection(PauseConnectionRequest) returns (PauseConnectionResponse) {
+    option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
+  }
+  rpc ResumeConnection(ResumeConnectionRequest) returns (ResumeConnectionResponse) {
+    option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
+  }
+  rpc DisconnectConnection(DisconnectConnectionRequest) returns (DisconnectConnectionResponse) {
+    option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
+  }
+  rpc ListGrants(ListGrantsRequest) returns (ListGrantsResponse) {
+    option (common.v1.method_permissions) = {permissions: ["consumer_grant_manage"]};
+  }
+  rpc RevokeGrant(RevokeGrantRequest) returns (RevokeGrantResponse) {
+    option (common.v1.method_permissions) = {permissions: ["consumer_grant_manage"]};
+  }
+  rpc ListMessages(ListMessagesRequest) returns (ListMessagesResponse) {
+    option (common.v1.method_permissions) = {permissions: ["message_view"]};
+  }
+  rpc GetMessage(GetMessageRequest) returns (GetMessageResponse) {
+    option (common.v1.method_permissions) = {permissions: ["message_view"]};
+  }
+  rpc ListThreadMessages(ListThreadMessagesRequest) returns (ListThreadMessagesResponse) {
+    option (common.v1.method_permissions) = {permissions: ["message_view"]};
+  }
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse) {
+    option (common.v1.method_permissions) = {permissions: ["message_stream_consume"]};
+  }
+  rpc IngestForwardingMessage(IngestForwardingMessageRequest) returns (IngestForwardingMessageResponse) {
+    option (common.v1.method_permissions) = {permissions: ["forwarding_ingest"]};
+  }
+  rpc ExportProfileData(ExportProfileDataRequest) returns (ExportProfileDataResponse) {
+    option (common.v1.method_permissions) = {permissions: ["profile_data_manage"]};
+  }
+  rpc DeleteProfileData(DeleteProfileDataRequest) returns (DeleteProfileDataResponse) {
+    option (common.v1.method_permissions) = {permissions: ["profile_data_manage"]};
+  }
+}
+
+message RunSyncRequest {
+  string connection_id = 1;
+  int32 limit = 2;
+}
+
+message RunSyncResponse {
+  int32 connections = 1;
+  int32 messages_added = 2;
+  int32 messages_updated = 3;
+  int32 events_published = 4;
+  repeated string errors = 5;
+}
+
+// MailboxSyncService runs bounded provider sync passes. Scheduling is external
+// (for example a Trustage workflow); the service never runs an in-process timer.
+service MailboxSyncService {
+  option (common.v1.service_permissions) = {
+    namespace: "service_mailbox"
+    permissions: ["sync_run"]
+  };
+  rpc RunSync(RunSyncRequest) returns (RunSyncResponse) {
+    option (common.v1.method_permissions) = {permissions: ["sync_run"]};
+  }
+}

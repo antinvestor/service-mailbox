@@ -1,0 +1,739 @@
+// Copyright 2023-2026 Ant Investor Ltd. Apache License 2.0.
+package business_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pitabwire/frame/v3"
+	fconfig "github.com/pitabwire/frame/v3/config"
+	"github.com/pitabwire/frame/v3/datastore"
+	framePool "github.com/pitabwire/frame/v3/datastore/pool"
+	"github.com/pitabwire/util"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/antinvestor/service-mailbox/apps/default/config"
+	"github.com/antinvestor/service-mailbox/apps/default/service/business"
+	"github.com/antinvestor/service-mailbox/apps/default/service/models"
+	"github.com/antinvestor/service-mailbox/apps/default/service/providers"
+	"github.com/antinvestor/service-mailbox/apps/default/service/repository"
+)
+
+const testEncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+type EngineSuite struct {
+	suite.Suite
+	ctx   context.Context
+	stop  func()
+	store *repository.Store
+	pool  framePool.Pool
+	clock time.Time
+}
+
+func TestEngineSuite(t *testing.T) {
+	suite.Run(t, new(EngineSuite))
+}
+
+func (s *EngineSuite) SetupSuite() {
+	dsn := s.postgresDSN()
+	cfg, err := fconfig.FromEnv[config.MailboxConfig]()
+	if err != nil {
+		cfg = config.MailboxConfig{}
+	}
+	cfg.ServerPort = ""
+	cfg.DatabasePrimaryURL = []string{dsn}
+	cfg.DatabaseReplicaURL = []string{}
+	cfg.AuthorizationMode = fconfig.AuthorizationModeDisabled
+
+	ctx, svc := frame.NewServiceWithContext(context.Background(),
+		frame.WithName("mailbox-test"), frame.WithConfig(&cfg),
+		frame.WithSystemPrincipalAllowGlobal(business.SystemPrincipalService),
+		frame.WithDatastore())
+	s.ctx = ctx
+	s.stop = func() { svc.Stop(ctx) }
+	mgr := svc.DatastoreManager()
+	pool := mgr.GetPool(ctx, datastore.DefaultPoolName)
+	require.NotNil(s.T(), pool)
+	require.NoError(s.T(), mgr.Migrate(ctx, pool, "../../migrations/0001", models.All()...))
+	s.store = repository.NewStore(pool)
+	s.pool = pool
+}
+
+func (s *EngineSuite) postgresDSN() string {
+	admin := os.Getenv("TEST_DATABASE_URL")
+	if admin == "" {
+		admin = "postgres://mailbox:mailbox@127.0.0.1:5432/mailbox_test?sslmode=disable"
+	}
+	if pingPostgres(admin) {
+		return s.childDatabase(admin)
+	}
+	ctx := context.Background()
+	ctr, err := postgres.Run(ctx, "postgres:16-alpine",
+		postgres.WithDatabase("mailbox"),
+		postgres.WithUsername("mailbox"),
+		postgres.WithPassword("mailbox"),
+		postgres.BasicWaitStrategies(),
+	)
+	require.NoError(s.T(), err)
+	s.T().Cleanup(func() { _ = ctr.Terminate(context.Background()) })
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	require.NoError(s.T(), err)
+	return dsn
+}
+
+func (s *EngineSuite) childDatabase(admin string) string {
+	name := "m" + strings.ToLower(util.RandomAlphaNumericString(10))
+	db, err := sql.Open("pgx", admin)
+	require.NoError(s.T(), err)
+	_, err = db.Exec("CREATE DATABASE " + name)
+	require.NoError(s.T(), err)
+	s.T().Cleanup(func() {
+		_, _ = db.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+		_ = db.Close()
+	})
+	parsed, err := url.Parse(admin)
+	require.NoError(s.T(), err)
+	parsed.Path = "/" + name
+	return parsed.String()
+}
+
+func pingPostgres(dsn string) bool {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return db.PingContext(ctx) == nil
+}
+
+func (s *EngineSuite) SetupTest() {
+	s.clock = time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	require.NoError(s.T(), s.pool.DB(business.SystemScope(context.Background(), "test truncate"), false).
+		Exec("TRUNCATE TABLE mailbox_events, mailbox_messages, mailbox_oauth_states, mailbox_consumer_grants, mailbox_connections RESTART IDENTITY CASCADE").Error)
+}
+
+func (s *EngineSuite) TearDownSuite() {
+	if s.stop != nil {
+		s.stop()
+	}
+}
+
+// fakeProvider is a controllable read-only provider for engine tests.
+type fakeProvider struct {
+	name       string
+	address    string
+	refresh    int
+	lastToken  string
+	listErr    error
+	messages   []providers.Message
+	bodies     map[string]string
+	fetchCount int
+}
+
+func (f *fakeProvider) Name() string { return f.name }
+func (f *fakeProvider) AuthURL(state, challenge, _ string) string {
+	return "https://provider.test/authorize?state=" + url.QueryEscape(state) + "&code_challenge=" + url.QueryEscape(challenge)
+}
+func (f *fakeProvider) Exchange(_ context.Context, code, _ string) (providers.Tokens, error) {
+	return providers.Tokens{
+		AccessToken:  "access-" + code,
+		RefreshToken: "refresh-" + code,
+		ExpiresAt:    time.Date(2026, 12, 30, 11, 0, 0, 0, time.UTC),
+		Scopes:       []string{providers.ScopeGmail},
+	}, nil
+}
+func (f *fakeProvider) Refresh(_ context.Context, refreshToken string) (providers.Tokens, error) {
+	f.refresh++
+	if refreshToken == "refresh-broken" {
+		return providers.Tokens{}, errors.New("refresh denied")
+	}
+	return providers.Tokens{
+		AccessToken:  "refreshed-access",
+		RefreshToken: refreshToken,
+		ExpiresAt:    time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC),
+		Scopes:       []string{providers.ScopeGmail},
+	}, nil
+}
+func (f *fakeProvider) Profile(context.Context, string) (string, error) {
+	return f.address, nil
+}
+func (f *fakeProvider) ListMessages(_ context.Context, accessToken, _ string, _ time.Time, _ int) (providers.ListResult, error) {
+	f.lastToken = accessToken
+	if f.listErr != nil {
+		return providers.ListResult{}, f.listErr
+	}
+	return providers.ListResult{Messages: f.messages}, nil
+}
+func (f *fakeProvider) FetchBody(_ context.Context, _, providerMessageID string) (string, error) {
+	f.fetchCount++
+	if body, ok := f.bodies[providerMessageID]; ok {
+		return body, nil
+	}
+	return "body for " + providerMessageID, nil
+}
+
+type emittedEvent struct {
+	Topic   string
+	Payload business.EventEnvelope
+}
+
+type fakeEmitter struct {
+	mu     sync.Mutex
+	events []emittedEvent
+	fail   bool
+}
+
+func (f *fakeEmitter) Emit(_ context.Context, topic string, payload any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return errors.New("queue down")
+	}
+	env, ok := payload.(business.EventEnvelope)
+	if !ok {
+		return fmt.Errorf("unexpected payload %T", payload)
+	}
+	f.events = append(f.events, emittedEvent{Topic: topic, Payload: env})
+	return nil
+}
+
+func (f *fakeEmitter) topics() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, 0, len(f.events))
+	for _, ev := range f.events {
+		out = append(out, ev.Topic)
+	}
+	return out
+}
+
+func (f *fakeEmitter) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.events)
+}
+
+func (f *fakeEmitter) snapshot() []emittedEvent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]emittedEvent, len(f.events))
+	copy(out, f.events)
+	return out
+}
+
+func (s *EngineSuite) newEngine(providersMap map[string]providers.Provider, emitter business.Emitter) *business.Engine {
+	crypto, err := business.NewCrypto(testEncryptionKey)
+	require.NoError(s.T(), err)
+	clock := &s.clock
+	return &business.Engine{
+		Store:     s.store,
+		Crypto:    crypto,
+		Providers: providersMap,
+		Emitter:   emitter,
+		Now:       func() time.Time { return *clock },
+		Config: business.Config{
+			ForwardingDomain:    "mailbox.test",
+			BodyCacheTTL:        24 * time.Hour,
+			DefaultBackfillDays: 90,
+			MaxBackfillDays:     365,
+			OAuthStateTTL:       15 * time.Minute,
+			SyncInterval:        5 * time.Minute,
+			SyncOverlap:         5 * time.Minute,
+			SyncMaxMessages:     50,
+			SyncBatchLimit:      20,
+		},
+	}
+}
+
+func (s *EngineSuite) actor(profile string) business.Actor {
+	return business.Actor{
+		ProfileID:   profile,
+		Subject:     profile,
+		TenantID:    "tenant-1",
+		PartitionID: "partition-1",
+	}
+}
+
+func (s *EngineSuite) serviceActor(subject string) business.Actor {
+	return business.Actor{
+		Subject:        subject,
+		ServiceAccount: true,
+		TenantID:       "tenant-1",
+		PartitionID:    "partition-1",
+	}
+}
+
+func (s *EngineSuite) connectGmail(t *testing.T, engine *business.Engine, profile, consumer string) string {
+	ctx := context.Background()
+	out, err := engine.StartConnection(ctx, s.serviceActor(consumer), business.StartConnectionInput{
+		Provider:  models.ProviderGmail,
+		ReturnURL: "https://stawicv.test/settings/email",
+		Consumer:  consumer,
+		Purpose:   "application updates",
+		ProfileID: profile,
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, out.AuthorizationURL)
+	redirect, err := engine.CompleteOAuth(ctx, models.ProviderGmail, out.State, "code-"+profile, "")
+	require.NoError(t, err)
+	parsed, parseErr := url.Parse(redirect)
+	require.NoError(t, parseErr)
+	require.Equal(t, "connected", parsed.Query().Get("mailbox_status"))
+	return parsed.Query().Get("connection_id")
+}
+
+func gmailFake() *fakeProvider {
+	return &fakeProvider{
+		name:    models.ProviderGmail,
+		address: "candidate@example.com",
+		bodies:  map[string]string{},
+	}
+}
+
+func (s *EngineSuite) TestOAuthConnectionGrantAndAccess() {
+	ctx := context.Background()
+	prov := gmailFake()
+	emitter := &fakeEmitter{}
+	engine := s.newEngine(map[string]providers.Provider{models.ProviderGmail: prov}, emitter)
+
+	out, err := engine.StartConnection(ctx, s.serviceActor("svc-cv"), business.StartConnectionInput{
+		Provider:           models.ProviderGmail,
+		ReturnURL:          "https://stawicv.test/settings/email",
+		Consumer:           "stawi-cv",
+		Purpose:            "application updates",
+		Scopes:             []string{business.ScopeMessagesRead, business.ScopeEventsConsume},
+		BackfillWindowDays: 30,
+		LoginHint:          "candidate@example.com",
+		ProfileID:          "user-1",
+	})
+	require.NoError(s.T(), err)
+	require.Contains(s.T(), out.AuthorizationURL, "state="+url.QueryEscape(out.State))
+	require.Contains(s.T(), out.AuthorizationURL, "code_challenge=")
+	require.NotEmpty(s.T(), out.State)
+	require.False(s.T(), out.ExpiresAt.IsZero())
+
+	redirect, err := engine.CompleteOAuth(ctx, models.ProviderGmail, out.State, "code-1", "")
+	require.NoError(s.T(), err)
+	parsed, err := url.Parse(redirect)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "connected", parsed.Query().Get("mailbox_status"))
+	require.Equal(s.T(), "stawi-cv", parsed.Query().Get("mailbox_consumer"))
+	connID := parsed.Query().Get("connection_id")
+	grantID := parsed.Query().Get("grant_id")
+	require.NotEmpty(s.T(), connID)
+	require.NotEmpty(s.T(), grantID)
+	require.NotContains(s.T(), redirect, "access-code-1")
+	require.NotContains(s.T(), redirect, "refresh-code-1")
+
+	// The OAuth state is single-use.
+	_, replayErr := engine.CompleteOAuth(ctx, models.ProviderGmail, out.State, "code-1", "")
+	require.ErrorIs(s.T(), replayErr, business.ErrInvalid)
+
+	conn, err := engine.GetConnection(ctx, s.actor("user-1"), connID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.StatusActive, conn.Status)
+	require.NotNil(s.T(), conn.VerifiedAt)
+	require.Equal(s.T(), connID, conn.ID)
+	require.Equal(s.T(), "candidate@example.com", conn.Address)
+	require.NotEqual(s.T(), "access-code-1", conn.AccessTokenCipher)
+	require.NotEqual(s.T(), "refresh-code-1", conn.RefreshTokenCipher)
+	access, err := engine.Crypto.Decrypt(conn.AccessTokenCipher)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "access-code-1", access)
+	refresh, err := engine.Crypto.Decrypt(conn.RefreshTokenCipher)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "refresh-code-1", refresh)
+
+	// Grant is owner-bound and records purpose/scopes.
+	grants, err := engine.ListGrants(ctx, s.actor("user-1"), "user-1", connID)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), grants, 1)
+	require.Equal(s.T(), "stawi-cv", grants[0].Consumer)
+	require.Equal(s.T(), "application updates", grants[0].Purpose)
+	require.Equal(s.T(), models.GrantActive, grants[0].Status)
+	require.Equal(s.T(), "svc-cv", grants[0].OwnerSubject)
+
+	// Other consumers and other users cannot use the connection.
+	otherConns, err := engine.ListConnections(ctx, s.serviceActor("svc-other"), "user-1", false)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), otherConns)
+	_, err = engine.GetConnection(ctx, s.serviceActor("svc-other"), connID)
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+	_, err = engine.GetConnection(ctx, s.actor("user-2"), connID)
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+	ownerConns, err := engine.ListConnections(ctx, s.actor("user-1"), "", false)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), ownerConns, 1)
+
+	// Without the connections.read scope the consumer can still consume, but
+	// not manage/list the connection through the grant.
+	_, err = engine.GetConnection(ctx, s.serviceActor("svc-cv"), connID)
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+
+	// Connected event was emitted exactly once.
+	emitted := emitter.snapshot()
+	require.Len(s.T(), emitted, 1)
+	require.Equal(s.T(), "mailbox.v1.connection.connected", emitted[0].Topic)
+	require.Equal(s.T(), connID, emitted[0].Payload.ConnectionID)
+}
+
+func (s *EngineSuite) TestSyncMessagesEventsAndConsumerIsolation() {
+	ctx := context.Background()
+	prov := gmailFake()
+	receivedAt := s.clock.Add(-time.Hour)
+	prov.messages = []providers.Message{
+		{
+			ProviderMessageID: "m1",
+			ThreadID:          "t1",
+			Direction:         providers.DirectionInbound,
+			FromAddress:       "recruiter@employer.test",
+			ToAddresses:       []string{"candidate@example.com"},
+			Subject:           "Interview invite",
+			Snippet:           "old snippet",
+			Labels:            []string{"INBOX"},
+			ReceivedAt:        receivedAt,
+		},
+		{
+			ProviderMessageID: "m2",
+			ThreadID:          "t2",
+			Direction:         providers.DirectionOutbound,
+			FromAddress:       "candidate@example.com",
+			ToAddresses:       []string{"recruiter@employer.test"},
+			Subject:           "Re: Interview invite",
+			Snippet:           "Thanks, I confirm",
+			Labels:            []string{"SENT"},
+			ReceivedAt:        receivedAt.Add(10 * time.Minute),
+		},
+	}
+	emitter := &fakeEmitter{}
+	engine := s.newEngine(map[string]providers.Provider{models.ProviderGmail: prov}, emitter)
+	connID := s.connectGmail(s.T(), engine, "user-2", "svc-cv")
+	initialEvents := emitter.count()
+
+	summary, err := engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), int32(1), summary.Connections)
+	require.Equal(s.T(), int32(2), summary.MessagesAdded)
+	require.Equal(s.T(), int32(0), summary.MessagesUpdated)
+	require.Empty(s.T(), summary.Errors)
+	require.Equal(s.T(), "access-code-user-2", prov.lastToken)
+	require.Equal(s.T(), initialEvents+2, emitter.count())
+	require.Contains(s.T(), emitter.topics(), "mailbox.v1.message.received")
+
+	// Both the user and the granted consumer can read the stream; another
+	// consumer sees nothing.
+	ownerPage, err := engine.ListEvents(ctx, s.actor("user-2"), "user-2", "", 0, 100)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), ownerPage.Events, 3)
+	for i := 1; i < len(ownerPage.Events); i++ {
+		require.Greater(s.T(), ownerPage.Events[i].Sequence, ownerPage.Events[i-1].Sequence)
+	}
+	consumerPage, err := engine.ListEvents(ctx, s.serviceActor("svc-cv"), "user-2", "", 0, 100)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), consumerPage.Events, 3)
+	require.Equal(s.T(), ownerPage.NextSequence, consumerPage.NextSequence)
+	otherPage, err := engine.ListEvents(ctx, s.serviceActor("svc-other"), "user-2", "", 0, 100)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), otherPage.Events)
+	_, err = engine.ListEvents(ctx, s.serviceActor("svc-other"), "user-2", connID, 0, 100)
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+
+	// Pagination by sequence.
+	firstPage, err := engine.ListEvents(ctx, s.serviceActor("svc-cv"), "user-2", "", 0, 1)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), firstPage.Events, 1)
+	secondPage, err := engine.ListEvents(ctx, s.serviceActor("svc-cv"), "user-2", "", firstPage.NextSequence, 10)
+	require.NoError(s.T(), err)
+	require.GreaterOrEqual(s.T(), len(secondPage.Events), 1)
+
+	messagePage, err := engine.ListMessages(ctx, s.serviceActor("svc-cv"), "user-2", nil, 10, "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), messagePage.Messages, 2)
+	require.Equal(s.T(), "m2", messagePage.Messages[0].ProviderMessageID)
+	otherMessages, err := engine.ListMessages(ctx, s.serviceActor("svc-other"), "user-2", []string{connID}, 10, "")
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), otherMessages.Messages)
+
+	// Body is fetched only on explicit request and cached encrypted.
+	msg, body, err := engine.GetMessage(ctx, s.serviceActor("svc-cv"), messagePage.Messages[1].ID, true)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "m1", msg.ProviderMessageID)
+	require.Equal(s.T(), "body for m1", body)
+	require.Equal(s.T(), 1, prov.fetchCount)
+	stored, err := engine.Store.Message(business.SystemScope(ctx, "test read"), msg.ID)
+	require.NoError(s.T(), err)
+	require.NotEmpty(s.T(), stored.BodyCipher)
+	require.NotContains(s.T(), stored.BodyCipher, body)
+	decrypted, err := engine.Crypto.Decrypt(stored.BodyCipher)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), body, decrypted)
+	_, bodyAgain, err := engine.GetMessage(ctx, s.serviceActor("svc-cv"), msg.ID, true)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), body, bodyAgain)
+	require.Equal(s.T(), 1, prov.fetchCount, "body cache avoids provider call")
+	_, _, err = engine.GetMessage(ctx, s.serviceActor("svc-other"), msg.ID, true)
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+
+	// Replaying the same sync adds no messages and no duplicate events.
+	beforeCount := emitter.count()
+	summary, err = engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), int32(0), summary.MessagesAdded)
+	require.Equal(s.T(), int32(0), summary.MessagesUpdated)
+	require.Equal(s.T(), beforeCount, emitter.count())
+
+	// Provider metadata changes emit one message.updated event.
+	prov.messages[0].Snippet = "new snippet"
+	prov.messages[0].Labels = []string{"INBOX", "IMPORTANT"}
+	summary, err = engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), int32(0), summary.MessagesAdded)
+	require.Equal(s.T(), int32(1), summary.MessagesUpdated)
+	require.Contains(s.T(), emitter.topics(), "mailbox.v1.message.updated")
+	updatedCount := emitter.count()
+	_, err = engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), updatedCount, emitter.count())
+
+	// Moving a message to trash marks it deleted and emits message.deleted.
+	prov.messages[0].Deleted = true
+	summary, err = engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), int32(1), summary.MessagesUpdated)
+	require.Contains(s.T(), emitter.topics(), "mailbox.v1.message.deleted")
+	deletedAtCount := emitter.count()
+	_, err = engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), deletedAtCount, emitter.count())
+	messagePage, err = engine.ListMessages(ctx, s.serviceActor("svc-cv"), "user-2", nil, 10, "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), messagePage.Messages, 1)
+	require.Equal(s.T(), "m2", messagePage.Messages[0].ProviderMessageID)
+
+	// Revoking the grant removes consumer access while keeping owner access.
+	grants, err := engine.ListGrants(ctx, s.actor("user-2"), "user-2", "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), grants, 1)
+	revoked, err := engine.RevokeGrant(ctx, s.actor("user-2"), grants[0].ID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.GrantRevoked, revoked.Status)
+	revokedPage, err := engine.ListEvents(ctx, s.serviceActor("svc-cv"), "user-2", "", 0, 100)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), revokedPage.Events)
+	_, _, err = engine.GetMessage(ctx, s.serviceActor("svc-cv"), messagePage.Messages[0].ID, false)
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+	_, _, err = engine.GetMessage(ctx, s.actor("user-2"), messagePage.Messages[0].ID, false)
+	require.NoError(s.T(), err)
+}
+
+func (s *EngineSuite) TestConnectionLifecyclePauseResumeDisconnect() {
+	ctx := context.Background()
+	prov := gmailFake()
+	prov.messages = []providers.Message{{
+		ProviderMessageID: "m1", ThreadID: "t1", Direction: providers.DirectionInbound,
+		FromAddress: "recruiter@employer.test", ToAddresses: []string{"candidate@example.com"},
+		Subject: "Offer", Snippet: "We would like to offer", ReceivedAt: s.clock.Add(-time.Hour),
+	}}
+	emitter := &fakeEmitter{}
+	engine := s.newEngine(map[string]providers.Provider{models.ProviderGmail: prov}, emitter)
+	connID := s.connectGmail(s.T(), engine, "user-3", "svc-cv")
+	_, err := engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	page, err := engine.ListMessages(ctx, s.actor("user-3"), "", nil, 10, "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), page.Messages, 1)
+	_, _, err = engine.GetMessage(ctx, s.actor("user-3"), page.Messages[0].ID, true)
+	require.NoError(s.T(), err)
+
+	paused, err := engine.PauseConnection(ctx, s.serviceActor("svc-cv"), connID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.StatusPaused, paused.Status)
+	require.Contains(s.T(), emitter.topics(), "mailbox.v1.connection.paused")
+	summary, err := engine.RunSync(ctx, connID, 0)
+	require.ErrorIs(s.T(), err, business.ErrConflict)
+	require.Nil(s.T(), summary)
+
+	resumed, err := engine.ResumeConnection(ctx, s.serviceActor("svc-cv"), connID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.StatusActive, resumed.Status)
+	require.Contains(s.T(), emitter.topics(), "mailbox.v1.connection.resumed")
+
+	disconnected, err := engine.DisconnectConnection(ctx, s.serviceActor("svc-cv"), connID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.StatusRevoked, disconnected.Status)
+	require.Contains(s.T(), emitter.topics(), "mailbox.v1.connection.disconnected")
+	stored, err := engine.Store.Connection(business.SystemScope(ctx, "test read"), connID)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), stored.AccessTokenCipher)
+	require.Empty(s.T(), stored.RefreshTokenCipher)
+	grants, err := engine.ListGrants(ctx, s.actor("user-3"), "user-3", "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), grants, 1, "grant history stays visible as revoked")
+	require.Equal(s.T(), models.GrantRevoked, grants[0].Status)
+	msg, err := engine.Store.Message(business.SystemScope(ctx, "test read"), page.Messages[0].ID)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), msg.BodyCipher)
+	serviceConns, err := engine.ListConnections(ctx, s.serviceActor("svc-cv"), "user-3", true)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), serviceConns)
+	ownerConns, err := engine.ListConnections(ctx, s.actor("user-3"), "", true)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), ownerConns, 1)
+	require.Equal(s.T(), models.StatusRevoked, ownerConns[0].Status)
+}
+
+func (s *EngineSuite) TestForwardingAliasIngestExportDelete() {
+	ctx := context.Background()
+	emitter := &fakeEmitter{}
+	engine := s.newEngine(nil, emitter)
+	out, err := engine.StartConnection(ctx, s.serviceActor("svc-cv"), business.StartConnectionInput{
+		Provider:  models.ProviderForwarding,
+		Consumer:  "stawi-cv",
+		Purpose:   "application updates",
+		ProfileID: "user-4",
+	})
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), out.AuthorizationURL)
+	require.Contains(s.T(), out.ForwardingAddress, "@mailbox.test")
+	require.NotEmpty(s.T(), out.ConnectionID)
+
+	conn, err := engine.GetConnection(ctx, s.serviceActor("svc-cv"), out.ConnectionID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.ProviderForwarding, conn.Provider)
+	require.Equal(s.T(), models.StatusActive, conn.Status)
+	require.Nil(s.T(), conn.VerifiedAt)
+
+	msg, duplicate, err := engine.IngestForwardingMessage(ctx, business.ForwardingIngestInput{
+		ForwardingAddress: out.ForwardingAddress,
+		ProviderMessageID: "fwd-1",
+		FromAddress:       "Candidate@Example.com",
+		Subject:           "Application received",
+		BodyText:          "Thank you for applying.\nWe will be in touch.",
+	})
+	require.NoError(s.T(), err)
+	require.False(s.T(), duplicate)
+	require.NotNil(s.T(), msg)
+	require.Equal(s.T(), "fwd-1", msg.ProviderMessageID)
+	require.Equal(s.T(), "candidate@example.com", msg.FromAddress)
+	require.Equal(s.T(), "Application received", msg.Subject)
+	require.Equal(s.T(), "Thank you for applying. We will be in touch.", msg.Snippet)
+	require.NotEmpty(s.T(), msg.BodyCipher)
+	require.NotContains(s.T(), msg.BodyCipher, "Thank you for applying")
+	decrypted, err := engine.Crypto.Decrypt(msg.BodyCipher)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "Thank you for applying.\nWe will be in touch.", decrypted)
+
+	conn, err = engine.GetConnection(ctx, s.serviceActor("svc-cv"), out.ConnectionID)
+	require.NoError(s.T(), err)
+	require.NotNil(s.T(), conn.VerifiedAt)
+	require.Contains(s.T(), emitter.topics(), "mailbox.v1.message.received")
+
+	// Duplicate forwarding delivery is idempotent.
+	eventCount := emitter.count()
+	_, duplicate, err = engine.IngestForwardingMessage(ctx, business.ForwardingIngestInput{
+		ForwardingAddress: out.ForwardingAddress,
+		ProviderMessageID: "fwd-1",
+		FromAddress:       "candidate@example.com",
+		Subject:           "Application received",
+		BodyText:          "Thank you for applying.\nWe will be in touch.",
+	})
+	require.NoError(s.T(), err)
+	require.True(s.T(), duplicate)
+	require.Equal(s.T(), eventCount, emitter.count())
+
+	page, err := engine.ListMessages(ctx, s.serviceActor("svc-cv"), "user-4", nil, 10, "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), page.Messages, 1)
+	_, body, err := engine.GetMessage(ctx, s.serviceActor("svc-cv"), page.Messages[0].ID, true)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "Thank you for applying.\nWe will be in touch.", body)
+
+	// Export includes connection, grant, metadata and events; not body or tokens.
+	export, err := engine.ExportProfileData(ctx, s.actor("user-4"), "user-4")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), export.Connections, 1)
+	require.Len(s.T(), export.Grants, 1)
+	require.Len(s.T(), export.Messages, 1)
+	require.NotEmpty(s.T(), export.Events)
+	require.Empty(s.T(), export.Messages[0].BodyCipher)
+	_, err = engine.ExportProfileData(ctx, s.actor("user-5"), "user-4")
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+
+	// Erase removes all mailbox rows for the profile.
+	counts, err := engine.DeleteProfileData(ctx, s.actor("user-4"), "user-4")
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), int32(1), counts.Connections)
+	require.Equal(s.T(), int32(1), counts.Grants)
+	require.Equal(s.T(), int32(1), counts.Messages)
+	require.GreaterOrEqual(s.T(), counts.Events, int32(2))
+	conns, err := engine.ListConnections(ctx, s.actor("user-4"), "", true)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), conns)
+	_, _, err = engine.GetMessage(ctx, s.actor("user-4"), page.Messages[0].ID, false)
+	require.ErrorIs(s.T(), err, business.ErrNotFound)
+}
+
+func (s *EngineSuite) TestRunSyncRefreshAndErrors() {
+	ctx := context.Background()
+	prov := gmailFake()
+	emitter := &fakeEmitter{}
+	engine := s.newEngine(map[string]providers.Provider{models.ProviderGmail: prov}, emitter)
+	connID := s.connectGmail(s.T(), engine, "user-6", "svc-cv")
+
+	// Advance past token expiry so sync refreshes before listing.
+	s.clock = time.Date(2026, 12, 30, 11, 30, 0, 0, time.UTC)
+	summary, err := engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), summary.Errors)
+	require.Equal(s.T(), 1, prov.refresh)
+	require.Equal(s.T(), "refreshed-access", prov.lastToken)
+	conn, err := engine.GetConnection(ctx, s.serviceActor("svc-cv"), connID)
+	require.NoError(s.T(), err)
+	access, err := engine.Crypto.Decrypt(conn.AccessTokenCipher)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "refreshed-access", access)
+
+	// A provider auth rejection marks the connection errored and is reported.
+	prov.listErr = &providers.StatusError{StatusCode: 401}
+	s.clock = s.clock.Add(10 * time.Minute)
+	summary, err = engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), summary.Errors, 1)
+	conn, err = engine.GetConnection(ctx, s.actor("user-6"), connID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.StatusError, conn.Status)
+	require.Equal(s.T(), "provider_auth_rejected", conn.LastErrorCode)
+	_, err = engine.RunSync(ctx, connID, 0)
+	require.ErrorIs(s.T(), err, business.ErrConflict)
+
+	// Resume clears the error and allows sync again.
+	prov.listErr = nil
+	resumed, err := engine.ResumeConnection(ctx, s.actor("user-6"), connID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.StatusActive, resumed.Status)
+	require.Empty(s.T(), resumed.LastErrorCode)
+	s.clock = s.clock.Add(10 * time.Minute)
+	summary, err = engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), summary.Errors)
+}
+
+// Keep the suite wiring check simple: this test is never run because the
+// suite is registered above; it exists only to catch accidental duplicate
+// Test functions if the file is edited later.
+func (s *EngineSuite) TestSuiteIsWired() {
+	require.NotNil(s.T(), s.store)
+}
