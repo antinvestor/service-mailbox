@@ -9,11 +9,14 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/antinvestor/common/v3/permissions"
 	mailboxv1 "github.com/antinvestor/service-mailbox/apps/default/gen/mailbox/v1"
 	"github.com/antinvestor/service-mailbox/apps/default/gen/mailbox/v1/mailboxv1connect"
 	"github.com/pitabwire/frame/v3"
 	fconfig "github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/security/authorizer"
+	connectix "github.com/pitabwire/frame/v3/security/interceptors/connect"
 	"github.com/pitabwire/frame/v3/setup"
 	"github.com/pitabwire/util"
 
@@ -56,6 +59,7 @@ func main() {
 	})
 
 	sd := mailboxv1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxService")
+	sdSync := mailboxv1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxSyncService")
 	if frame.ShouldRunSetup(&cfg) {
 		svc.Init(ctx, frame.WithPermissionRegistration(sd))
 		if err = svc.RunSetupForProcess(ctx, &cfg); err != nil {
@@ -86,7 +90,21 @@ func main() {
 	}
 
 	server := &handlers.Server{Engine: engine}
-	rpc := connect.NewServer()
+	securityMan := svc.SecurityManager()
+	authenticator := securityMan.GetAuthenticator(ctx)
+	authz := securityMan.GetAuthorizer(ctx)
+	procMap := permissions.BuildProcedureMap(sd)
+	for procedure, required := range permissions.BuildProcedureMap(sdSync) {
+		procMap[procedure] = required
+	}
+	functionChecker := authorizer.NewFunctionChecker(authz, permissions.ForService(sd).Namespace)
+	interceptors, intErr := svc.ConnectDefaultInterceptors(ctx, authenticator,
+		connectix.NewFunctionAccessInterceptor(functionChecker, procMap))
+	if intErr != nil {
+		log.WithError(intErr).Fatal("could not create connect interceptors")
+		return
+	}
+	rpc := connect.NewServer(interceptors...)
 	mailboxv1connect.RegisterMailboxServiceHandler(rpc, server)
 	mailboxv1connect.RegisterMailboxSyncServiceHandler(rpc, server)
 
