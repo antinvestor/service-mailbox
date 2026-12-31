@@ -252,7 +252,22 @@ func (p *IMAP) dialer() *net.Dialer {
 	return &net.Dialer{Timeout: 15 * time.Second}
 }
 
-func (p *IMAP) connect(ctx context.Context, creds *ImapCredentials) (*imapclient.Client, error) {
+type imapSession struct {
+	client *imapclient.Client
+	stop   func() bool
+}
+
+func (s *imapSession) Close() {
+	if s == nil {
+		return
+	}
+	if s.stop != nil {
+		defer s.stop()
+	}
+	closeIMAPClient(s.client)
+}
+
+func (p *IMAP) connect(ctx context.Context, creds *ImapCredentials) (*imapSession, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -275,11 +290,15 @@ func (p *IMAP) connect(ctx context.Context, creds *ImapCredentials) (*imapclient
 	if err != nil {
 		return nil, errors.New("imap connection failed")
 	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = client.Close()
+	})
 	if err := client.Login(creds.Username, creds.Password).Wait(); err != nil {
+		stop()
 		_ = client.Close()
 		return nil, errors.New("imap login failed")
 	}
-	return client, nil
+	return &imapSession{client: client, stop: stop}, nil
 }
 
 func closeIMAPClient(client *imapclient.Client) {
@@ -297,11 +316,11 @@ func (p *IMAP) Profile(ctx context.Context, accessToken string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	client, err := p.connect(ctx, creds)
+	session, err := p.connect(ctx, creds)
 	if err != nil {
 		return "", err
 	}
-	closeIMAPClient(client)
+	session.Close()
 	if creds.SMTPHost != "" {
 		if err := validateSMTP(ctx, creds); err != nil {
 			return "", err
@@ -355,11 +374,12 @@ func (p *IMAP) ListMessages(ctx context.Context, accessToken, _ string, since ti
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	client, err := p.connect(ctx, creds)
+	session, err := p.connect(ctx, creds)
 	if err != nil {
 		return ListResult{}, err
 	}
-	defer closeIMAPClient(client)
+	defer session.Close()
+	client := session.client
 	selected, err := client.Select("INBOX", &imap.SelectOptions{ReadOnly: true}).Wait()
 	if err != nil {
 		return ListResult{}, errors.New("imap inbox select failed")
@@ -433,11 +453,12 @@ func (p *IMAP) FetchBody(ctx context.Context, accessToken, providerMessageID str
 	if err != nil {
 		return "", err
 	}
-	client, err := p.connect(ctx, creds)
+	session, err := p.connect(ctx, creds)
 	if err != nil {
 		return "", err
 	}
-	defer closeIMAPClient(client)
+	defer session.Close()
+	client := session.client
 	selected, err := client.Select("INBOX", &imap.SelectOptions{ReadOnly: true}).Wait()
 	if err != nil {
 		return "", errors.New("imap inbox select failed")
@@ -605,11 +626,12 @@ func (p *IMAP) CreateDraft(ctx context.Context, accessToken, mailboxAddress stri
 	if err != nil {
 		return DraftResult{}, err
 	}
-	client, err := p.connect(ctx, creds)
+	session, err := p.connect(ctx, creds)
 	if err != nil {
 		return DraftResult{}, err
 	}
-	defer closeIMAPClient(client)
+	defer session.Close()
+	client := session.client
 	mailbox, err := p.draftsMailbox(ctx, client)
 	if err != nil {
 		return DraftResult{}, err
@@ -643,11 +665,12 @@ func (p *IMAP) UpdateDraft(ctx context.Context, accessToken, mailboxAddress, pro
 	if strings.TrimSpace(providerDraftID) == "" {
 		return DraftResult{}, errors.New("draft id is required")
 	}
-	client, err := p.connect(ctx, creds)
+	session, err := p.connect(ctx, creds)
 	if err != nil {
 		return DraftResult{}, err
 	}
-	defer closeIMAPClient(client)
+	defer session.Close()
+	client := session.client
 	mailbox, err := p.draftsMailbox(ctx, client)
 	if err != nil {
 		return DraftResult{}, err
@@ -690,11 +713,12 @@ func (p *IMAP) DeleteDraft(ctx context.Context, accessToken, providerDraftID str
 	if strings.TrimSpace(providerDraftID) == "" {
 		return errors.New("draft id is required")
 	}
-	client, err := p.connect(ctx, creds)
+	session, err := p.connect(ctx, creds)
 	if err != nil {
 		return err
 	}
-	defer closeIMAPClient(client)
+	defer session.Close()
+	client := session.client
 	mailbox, err := p.draftsMailbox(ctx, client)
 	if err != nil {
 		return err
@@ -730,6 +754,7 @@ func (p *IMAP) dialSMTP(ctx context.Context, creds *ImapCredentials) (*smtp.Clie
 	if err != nil {
 		return nil, errors.New("smtp connection failed")
 	}
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	client, err := smtp.NewClient(conn, creds.SMTPHost)
 	if err != nil {
 		_ = conn.Close()
@@ -748,6 +773,7 @@ func (p *IMAP) dialSMTP(ctx context.Context, creds *ImapCredentials) (*smtp.Clie
 			return nil, errors.New("smtp login failed")
 		}
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return client, nil
 }
 
@@ -756,6 +782,6 @@ func validateSMTP(ctx context.Context, creds *ImapCredentials) error {
 	if err != nil {
 		return err
 	}
-	_ = client.Quit()
+	_ = client.Close()
 	return nil
 }

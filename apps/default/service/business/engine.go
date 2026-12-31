@@ -549,7 +549,9 @@ func (e *Engine) verifyImapCredentials(
 	if err != nil {
 		return "", nil, err
 	}
-	address, err := prov.Profile(ctx, string(raw))
+	verifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	address, err := prov.Profile(verifyCtx, string(raw))
 	if err != nil {
 		util.Log(ctx).WithError(err).WithField("provider", models.ProviderImap).Warn("mailbox imap credential check failed")
 		return "", nil, fmt.Errorf("%w: imap credential verification failed", ErrProvider)
