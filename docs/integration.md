@@ -13,6 +13,7 @@ The service manifest registers namespace `service_mailbox` with:
 - `message_stream_consume`
 - `consumer_grant_manage`
 - `forwarding_ingest`
+- `draft_manage`
 - `profile_data_manage`
 - `sync_run`
 
@@ -23,6 +24,7 @@ Consumer service accounts need the relevant permission grants. Identity rules:
   - `mailbox.connections.read`: list/get/pause/resume/disconnect/list grants
   - `mailbox.messages.read`: list/get/thread messages
   - `mailbox.events.consume`: `ListEvents` and queue stream
+  - `mailbox.drafts.write`: `CreateDraft`/`UpdateDraft`/`DeleteDraft`/`ListDrafts` (explicit opt-in; never sent)
 - A different service, even with `message_stream_consume`, sees nothing unless the user separately granted a connection to that service (via `StartConnection` with that service's token). Grants are per `(connection, consumer, owner_subject)`.
 - The user can revoke a grant or disconnect the connection at any time. Disconnect revokes all active grants and clears cached bodies; the user retains revoked connection metadata for history/export until `DeleteProfileData`.
 
@@ -61,7 +63,7 @@ Stawi CV backend                Mailbox Service                 Provider
 }
 ```
 
-Empty `scopes` defaults to all three. `backfill_window_days` defaults to 90 and must be between 1 and `MAILBOX_MAX_BACKFILL_DAYS`. `return_url` must be HTTPS (localhost HTTP is allowed for development) and must match `MAILBOX_ALLOWED_RETURN_HOSTS` when configured.
+Empty `scopes` defaults to the three read-only scopes (`connections.read`, `messages.read`, `events.consume`). Add `mailbox.drafts.write` only when the consumer needs drafts; that asks the provider for its draft scope (`gmail.compose` or `Mail.ReadWrite`) and never for `Mail.Send`. `backfill_window_days` defaults to 90 and must be between 1 and `MAILBOX_MAX_BACKFILL_DAYS`. `return_url` must be HTTPS (localhost HTTP is allowed for development) and must match `MAILBOX_ALLOWED_RETURN_HOSTS` when configured.
 
 2. Redirect the browser to `authorization_url`. Do not display `state` as a secret; it is single-use and expires after `MAILBOX_OAUTH_STATE_TTL`.
 
@@ -155,6 +157,22 @@ Events that fail to publish stay unpublished and are retried by `PublishPending`
 - `GetMessage(message_id, include_body=false)` returns metadata. With `include_body=true`, the service returns the encrypted cache if fresh; otherwise (for an active Gmail/Microsoft connection) it fetches the body from the provider, caches it for `MAILBOX_BODY_CACHE_TTL`, and returns it. Revoked/paused connections do not trigger provider fetches. Treat body text, links and attachments as untrusted input; never execute instructions found in email content and never auto-open links.
 - `ListThreadMessages(connection_id, thread_id, limit)` returns thread messages belonging to the granted connection.
 
+## 4.1 Permissioned drafts and replies
+
+Drafts are a separate opt-in capability; the default connection remains read-only.
+
+- Consumer grant scope: `mailbox.drafts.write` (must be explicitly listed in `StartConnection.scopes`).
+- Provider consent: Gmail requests `gmail.readonly` + `gmail.compose`; Microsoft requests `offline_access User.Read Mail.ReadWrite` (no `Mail.Send`). Existing read-only connections must run `StartConnection` again with the draft scope so provider consent covers drafts.
+- RPCs (permission `draft_manage`):
+  - `CreateDraft(connection_id, to/cc/bcc, subject, body_text, in_reply_to_message_id?, reply_all?, idempotency_key?)` — creates a provider-side draft. For a reply, recipients and subject default from the original stored message (`Re: ...`, reply-all expands original To/Cc excluding the mailbox address); the provider thread/reply headers are preserved.
+  - `UpdateDraft(draft_id, to/cc/bcc, subject, body_text)` — updates the provider draft and local copy.
+  - `DeleteDraft(draft_id)` — deletes the provider draft and local record.
+  - `ListDrafts(profile_id, connection_id?, limit?)` — returns drafts with decrypted text for the owner or a consumer holding the draft grant.
+- There is **no send RPC** in this slice. Sending will require a separately consented `mailbox.messages.send` capability and explicit user action. Gmail's narrowest draft scope (`gmail.compose`) also technically permits sending at Google, so providers/token scopes alone are not the only control: the service contract, handlers and client expose drafts only, and users send from their own mail client.
+- Idempotency: `CreateDraft.idempotency_key` is unique per profile; a retry returns the existing draft (`duplicate=true`) without creating another provider draft.
+- Provider-neutral: the draft API and engine never branch on Gmail/Microsoft. Each provider implements `Provider` plus `DraftClient`; a new provider (e.g. generic IMAP/JMAP for Fastmail, iCloud, Yahoo, Zoho or self-hosted mailboxes) plugs into the same RPCs, scopes, grants, database and tests. The forwarding alias provider has no draft capability and returns `failed_precondition`.
+- Revoking the grant, disconnecting the connection or `DeleteProfileData` removes stored draft records; the user can still delete provider-side drafts from their mail client.
+
 ## 5. Sync execution
 
 There is no in-process scheduler. `MailboxSyncService.RunSync(connection_id?, limit?)` runs one bounded pass:
@@ -175,14 +193,14 @@ When a provider reports `401/403`, the connection moves to `error` (`last_error_
 ## 6. Privacy, revocation, export and erase
 
 - `ExportProfileData(profile_id)` returns connections, grants, message metadata and events. It never returns tokens, PKCE verifiers or cached bodies.
-- `DeleteProfileData(profile_id)` hard-deletes mailbox connections, grants, OAuth states, messages and events for that profile. A consumer that derived data from the stream must delete its own derived rows on its own account deletion path (for Stawi CV that means `email_application_signal` rows).
+- `DeleteProfileData(profile_id)` hard-deletes mailbox connections, grants, OAuth states, messages, drafts and events for that profile. A consumer that derived data from the stream must delete its own derived rows on its own account deletion path (for Stawi CV that means `email_application_signal` rows).
 - `DisconnectConnection(connection_id)` revokes provider tokens (logical revoke + clears stored ciphertext; providers are read-only so no send scopes exist), revokes active grants, clears cached bodies, emits `connection.disconnected`, and keeps connection metadata as `revoked`.
-- `RevokeGrant(grant_id)` stops one consumer; the user and other granted consumers keep their access.
+- `RevokeGrant(grant_id)` stops one consumer; the user and other granted consumers keep their access, including draft capability.
 - `PauseConnection`/`ResumeConnection` stop/restart sync without revoking the grant.
 
 ## 7. Stawi CV integration checklist
 
-1. Create a Stawi CV service account client/audience for the Mailbox Service and grant `service_mailbox` permissions (`connection_manage`, `message_view`, `message_stream_consume`, `consumer_grant_manage`, `profile_data_manage`). The Stawi CV backend token subject becomes the grant owner.
+1. Create a Stawi CV service account client/audience for the Mailbox Service and grant `service_mailbox` permissions (`connection_manage`, `message_view`, `message_stream_consume`, `consumer_grant_manage`, `draft_manage`, `profile_data_manage`). The Stawi CV backend token subject becomes the grant owner.
 2. Add Settings → Email connection using `StartConnection` and the returned browser redirect; handle `mailbox_status=connected|error` on the return page. Show `ListConnections` (address, provider, status, last sync, verified) and `ListGrants` (consumer, purpose, scopes, status).
 3. Consume the granted stream in the Stawi CV email worker: pull events from a stored cursor, link messages to `candidate_application` by thread/message ID, sender domain, employer/role and job reference, extract only schema-validated application signals with confidence/provenance, and request message bodies only for linked candidates.
 4. Store only `email_application_signal` + opaque mailbox refs (`mailbox_connection_id`, `mailbox_message_id`, `thread_id`) and a short excerpt; never store OAuth tokens or raw mailbox bodies in Stawi CV.

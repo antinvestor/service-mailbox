@@ -31,7 +31,7 @@ func TestGmailAdapter(t *testing.T) {
 				"access_token":  "g-access",
 				"refresh_token": "g-refresh",
 				"expires_in":    3600,
-				"scope":         ScopeGmail,
+				"scope":         ScopeGmailRead,
 			})
 		case "/gmail/v1/users/me/profile":
 			require.Equal(t, "Bearer g-access", r.Header.Get("Authorization"))
@@ -101,13 +101,13 @@ func TestGmailAdapter(t *testing.T) {
 	})
 	require.Equal(t, "gmail", provider.Name())
 
-	authURL, err := url.Parse(provider.AuthURL("state-1", "challenge-1", "candidate@example.com"))
+	authURL, err := url.Parse(provider.AuthURL("state-1", "challenge-1", "candidate@example.com", CapabilityRead))
 	require.NoError(t, err)
 	require.Equal(t, "client-id", authURL.Query().Get("client_id"))
 	require.Equal(t, "state-1", authURL.Query().Get("state"))
 	require.Equal(t, "challenge-1", authURL.Query().Get("code_challenge"))
 	require.Equal(t, "S256", authURL.Query().Get("code_challenge_method"))
-	require.Equal(t, ScopeGmail, authURL.Query().Get("scope"))
+	require.Equal(t, ScopeGmailRead, authURL.Query().Get("scope"))
 	require.Equal(t, "offline", authURL.Query().Get("access_type"))
 	require.Equal(t, "candidate@example.com", authURL.Query().Get("login_hint"))
 
@@ -169,7 +169,7 @@ func TestGmailAdapter_LoginHintOmittedAndStatusError(t *testing.T) {
 		TokenURL: srv.URL + "/token", APIBaseURL: srv.URL,
 		HTTPClient: srv.Client(), Now: func() time.Time { return time.Unix(0, 0) },
 	})
-	authURL, err := url.Parse(provider.AuthURL("s", "c", ""))
+	authURL, err := url.Parse(provider.AuthURL("s", "c", "", CapabilityRead))
 	require.NoError(t, err)
 	require.Empty(t, authURL.Query().Get("login_hint"))
 	_, err = provider.Exchange(context.Background(), "code", "verifier")
@@ -233,11 +233,11 @@ func TestMicrosoftAdapter(t *testing.T) {
 		Now:          func() time.Time { return fixedNow },
 	})
 	require.Equal(t, "microsoft", provider.Name())
-	authURL, err := url.Parse(provider.AuthURL("state-2", "challenge-2", ""))
+	authURL, err := url.Parse(provider.AuthURL("state-2", "challenge-2", "", CapabilityRead))
 	require.NoError(t, err)
 	require.Equal(t, "/common/oauth2/v2.0/authorize", authURL.Path)
 	require.Equal(t, "ms-id", authURL.Query().Get("client_id"))
-	require.Equal(t, ScopeMicrosoft, authURL.Query().Get("scope"))
+	require.Equal(t, ScopeMicrosoftRead, authURL.Query().Get("scope"))
 	require.Equal(t, "state-2", authURL.Query().Get("state"))
 	require.Equal(t, "challenge-2", authURL.Query().Get("code_challenge"))
 	require.Equal(t, "S256", authURL.Query().Get("code_challenge_method"))
@@ -250,7 +250,7 @@ func TestMicrosoftAdapter(t *testing.T) {
 	require.Equal(t, fixedNow.Add(time.Hour), tokens.ExpiresAt)
 	require.Len(t, tokenForms, 1)
 	require.Equal(t, "pkce-verifier", tokenForms[0].Get("code_verifier"))
-	require.Equal(t, ScopeMicrosoft, tokenForms[0].Get("scope"))
+	require.Empty(t, tokenForms[0].Get("scope"))
 
 	refreshed, err := provider.Refresh(ctx, "ms-refresh")
 	require.NoError(t, err)
@@ -294,4 +294,153 @@ func TestGmailAdapter_AddressParsingAndHTMLBody(t *testing.T) {
 		}{Data: html},
 	}}))
 	require.True(t, strings.Contains(collectGmailText("text/plain", base64.RawURLEncoding.EncodeToString([]byte("plain")), nil), "plain"))
+}
+
+func TestGmailAdapter_DraftsAndCapabilities(t *testing.T) {
+	ctx := context.Background()
+	var createPayload, updatePayload map[string]any
+	var deletedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/gmail/v1/users/me/messages/m1":
+			require.Contains(t, r.URL.RawQuery, "format=metadata")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "m1", "payload": map[string]any{"headers": []map[string]any{
+					{"name": "Message-ID", "value": "<orig@example.com>"},
+					{"name": "References", "value": "<root@example.com>"},
+				}},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/gmail/v1/users/me/drafts":
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&createPayload))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "draft-1", "message": map[string]any{"id": "draft-msg-1", "threadId": "t1"},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/gmail/v1/users/me/drafts/draft-1":
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&updatePayload))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "draft-1", "message": map[string]any{"id": "draft-msg-1", "threadId": "t1"},
+			})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/gmail/v1/users/me/drafts/"):
+			deletedPath = r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	provider := NewGmail(GmailConfig{
+		ClientID: "id", ClientSecret: "secret", RedirectURI: "https://api.test/cb",
+		AuthURL: srv.URL + "/auth", TokenURL: srv.URL + "/token", APIBaseURL: srv.URL + "/gmail/v1",
+		HTTPClient: srv.Client(), Now: func() time.Time { return time.Unix(0, 0) },
+	})
+	require.Equal(t, CapabilityRead|CapabilityDraft, provider.Capabilities()&(CapabilityRead|CapabilityDraft))
+	authURL, err := url.Parse(provider.AuthURL("s", "c", "", CapabilityDraft))
+	require.NoError(t, err)
+	require.Contains(t, authURL.Query().Get("scope"), ScopeGmailRead)
+	require.Contains(t, authURL.Query().Get("scope"), ScopeGmailDraft)
+	require.Equal(t, "true", authURL.Query().Get("include_granted_scopes"))
+	require.True(t, provider.GrantSupports([]string{ScopeGmailRead, ScopeGmailDraft}, CapabilityDraft))
+	require.False(t, provider.GrantSupports([]string{ScopeGmailRead}, CapabilityDraft))
+	require.False(t, provider.GrantSupports([]string{ScopeGmailRead, ScopeGmailDraft}, CapabilitySend))
+
+	in := DraftInput{
+		ToAddresses: []string{"Recruiter <recruiter@example.com>"},
+		CcAddresses: []string{"cc@example.com"},
+		Subject:     "Re: Interview",
+		BodyText:    "Thanks, Tuesday works.",
+		InReplyTo:   &ReplyRef{ProviderMessageID: "m1", ThreadID: "t1"},
+	}
+	result, err := provider.CreateDraft(ctx, "access", "candidate@example.com", in)
+	require.NoError(t, err)
+	require.Equal(t, "draft-1", result.ProviderDraftID)
+	require.Equal(t, "draft-msg-1", result.ProviderMessageID)
+	require.Equal(t, "t1", result.ThreadID)
+	message := createPayload["message"].(map[string]any)
+	require.Equal(t, "t1", message["threadId"])
+	rawBytes, err := base64.RawURLEncoding.DecodeString(message["raw"].(string))
+	require.NoError(t, err)
+	raw := string(rawBytes)
+	require.Contains(t, raw, "From: candidate@example.com")
+	require.Contains(t, raw, "recruiter@example.com")
+	require.Contains(t, raw, "In-Reply-To: <orig@example.com>")
+	require.Contains(t, raw, "References: <root@example.com> <orig@example.com>")
+	require.Contains(t, raw, "Subject: Re: Interview")
+
+	updateCapsIn := in
+	updateCapsIn.BodyText = "Edited reply"
+	updated, err := provider.UpdateDraft(ctx, "access", "candidate@example.com", "draft-1", updateCapsIn)
+	require.NoError(t, err)
+	require.Equal(t, "draft-1", updated.ProviderDraftID)
+	require.NotNil(t, updatePayload["message"])
+	require.NoError(t, provider.DeleteDraft(ctx, "access", "draft-1"))
+	require.Equal(t, "/gmail/v1/users/me/drafts/draft-1", deletedPath)
+}
+
+func TestMicrosoftAdapter_DraftsAndCapabilities(t *testing.T) {
+	ctx := context.Background()
+	var patched map[string]any
+	var created map[string]any
+	var deleted string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1.0/me/messages/ms-m1/createReply":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "draft-ms-1", "conversationId": "conv-1"})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1.0/me/messages":
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&created))
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "draft-ms-2", "conversationId": "conv-2"})
+		case r.Method == http.MethodPatch && r.URL.Path == "/v1.0/me/messages/draft-ms-1":
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&patched))
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "draft-ms-1", "conversationId": "conv-1"})
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1.0/me/messages/draft-ms-1":
+			deleted = r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	provider := NewMicrosoft(MicrosoftConfig{
+		ClientID: "id", ClientSecret: "secret", RedirectURI: "https://api.test/cb",
+		Tenant: "common", AuthBaseURL: srv.URL, GraphBaseURL: srv.URL + "/v1.0",
+		HTTPClient: srv.Client(), Now: func() time.Time { return time.Unix(0, 0) },
+	})
+	require.Equal(t, CapabilityRead|CapabilityDraft, provider.Capabilities()&(CapabilityRead|CapabilityDraft))
+	authURL, err := url.Parse(provider.AuthURL("s", "c", "", CapabilityDraft))
+	require.NoError(t, err)
+	require.Equal(t, "offline_access User.Read Mail.ReadWrite", authURL.Query().Get("scope"))
+	require.NotContains(t, authURL.Query().Get("scope"), "Mail.Send")
+	require.True(t, provider.GrantSupports([]string{"Mail.ReadWrite"}, CapabilityDraft))
+	require.False(t, provider.GrantSupports([]string{"Mail.Read"}, CapabilityDraft))
+	require.False(t, provider.GrantSupports([]string{"Mail.ReadWrite"}, CapabilitySend))
+
+	result, err := provider.CreateDraft(ctx, "access", "candidate@example.com", DraftInput{
+		ToAddresses: []string{"recruiter@example.com"},
+		Subject:     "Re: Interview",
+		BodyText:    "Thanks, Tuesday works.",
+		InReplyTo:   &ReplyRef{ProviderMessageID: "ms-m1", ThreadID: "conv-1"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "draft-ms-1", result.ProviderDraftID)
+	require.Equal(t, "conv-1", result.ThreadID)
+	require.Equal(t, "Re: Interview", patched["subject"])
+	body := patched["body"].(map[string]any)
+	require.Equal(t, "Thanks, Tuesday works.", body["content"])
+	to := patched["toRecipients"].([]any)
+	require.Len(t, to, 1)
+	require.Equal(t, "recruiter@example.com", to[0].(map[string]any)["emailAddress"].(map[string]any)["address"])
+
+	newDraft, err := provider.CreateDraft(ctx, "access", "", DraftInput{
+		ToAddresses: []string{"other@example.com"}, Subject: "Hello", BodyText: "New draft",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "draft-ms-2", newDraft.ProviderDraftID)
+	require.Equal(t, "Hello", created["subject"])
+
+	updated, err := provider.UpdateDraft(ctx, "access", "", "draft-ms-1", DraftInput{
+		ToAddresses: []string{"recruiter@example.com"}, Subject: "Re: Interview", BodyText: "Edited",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "draft-ms-1", updated.ProviderDraftID)
+	require.NoError(t, provider.DeleteDraft(ctx, "access", "draft-ms-1"))
+	require.Equal(t, "/v1.0/me/messages/draft-ms-1", deleted)
 }

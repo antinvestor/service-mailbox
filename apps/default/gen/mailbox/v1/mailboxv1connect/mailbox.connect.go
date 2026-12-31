@@ -61,6 +61,14 @@ const (
 	// MailboxServiceIngestForwardingMessageProcedure is the procedure name of the MailboxService's
 	// IngestForwardingMessage RPC.
 	MailboxServiceIngestForwardingMessageProcedure = "/mailbox.v1.MailboxService/IngestForwardingMessage"
+	// MailboxServiceCreateDraftProcedure is the procedure name of the MailboxService's CreateDraft RPC.
+	MailboxServiceCreateDraftProcedure = "/mailbox.v1.MailboxService/CreateDraft"
+	// MailboxServiceUpdateDraftProcedure is the procedure name of the MailboxService's UpdateDraft RPC.
+	MailboxServiceUpdateDraftProcedure = "/mailbox.v1.MailboxService/UpdateDraft"
+	// MailboxServiceDeleteDraftProcedure is the procedure name of the MailboxService's DeleteDraft RPC.
+	MailboxServiceDeleteDraftProcedure = "/mailbox.v1.MailboxService/DeleteDraft"
+	// MailboxServiceListDraftsProcedure is the procedure name of the MailboxService's ListDrafts RPC.
+	MailboxServiceListDraftsProcedure = "/mailbox.v1.MailboxService/ListDrafts"
 	// MailboxServiceExportProfileDataProcedure is the procedure name of the MailboxService's
 	// ExportProfileData RPC.
 	MailboxServiceExportProfileDataProcedure = "/mailbox.v1.MailboxService/ExportProfileData"
@@ -163,6 +171,34 @@ var (
 			Procedure:  MailboxServiceIngestForwardingMessageProcedure,
 		}
 	})
+	mailboxServiceCreateDraftSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxService").Methods().ByName("CreateDraft"),
+			Procedure:  MailboxServiceCreateDraftProcedure,
+		}
+	})
+	mailboxServiceUpdateDraftSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxService").Methods().ByName("UpdateDraft"),
+			Procedure:  MailboxServiceUpdateDraftProcedure,
+		}
+	})
+	mailboxServiceDeleteDraftSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxService").Methods().ByName("DeleteDraft"),
+			Procedure:  MailboxServiceDeleteDraftProcedure,
+		}
+	})
+	mailboxServiceListDraftsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxService").Methods().ByName("ListDrafts"),
+			Procedure:  MailboxServiceListDraftsProcedure,
+		}
+	})
 	mailboxServiceExportProfileDataSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -194,6 +230,10 @@ type MailboxServiceClient interface {
 	ListThreadMessages(context.Context, *v1.ListThreadMessagesRequest) (*v1.ListThreadMessagesResponse, error)
 	ListEvents(context.Context, *v1.ListEventsRequest) (*v1.ListEventsResponse, error)
 	IngestForwardingMessage(context.Context, *v1.IngestForwardingMessageRequest) (*v1.IngestForwardingMessageResponse, error)
+	CreateDraft(context.Context, *v1.CreateDraftRequest) (*v1.CreateDraftResponse, error)
+	UpdateDraft(context.Context, *v1.UpdateDraftRequest) (*v1.UpdateDraftResponse, error)
+	DeleteDraft(context.Context, *v1.DeleteDraftRequest) (*v1.DeleteDraftResponse, error)
+	ListDrafts(context.Context, *v1.ListDraftsRequest) (*v1.ListDraftsResponse, error)
 	ExportProfileData(context.Context, *v1.ExportProfileDataRequest) (*v1.ExportProfileDataResponse, error)
 	DeleteProfileData(context.Context, *v1.DeleteProfileDataRequest) (*v1.DeleteProfileDataResponse, error)
 }
@@ -219,6 +259,10 @@ type MailboxServiceHandler interface {
 	ListThreadMessages(context.Context, *v1.ListThreadMessagesRequest) (*v1.ListThreadMessagesResponse, error)
 	ListEvents(context.Context, *v1.ListEventsRequest) (*v1.ListEventsResponse, error)
 	IngestForwardingMessage(context.Context, *v1.IngestForwardingMessageRequest) (*v1.IngestForwardingMessageResponse, error)
+	CreateDraft(context.Context, *v1.CreateDraftRequest) (*v1.CreateDraftResponse, error)
+	UpdateDraft(context.Context, *v1.UpdateDraftRequest) (*v1.UpdateDraftResponse, error)
+	DeleteDraft(context.Context, *v1.DeleteDraftRequest) (*v1.DeleteDraftResponse, error)
+	ListDrafts(context.Context, *v1.ListDraftsRequest) (*v1.ListDraftsResponse, error)
 	ExportProfileData(context.Context, *v1.ExportProfileDataRequest) (*v1.ExportProfileDataResponse, error)
 	DeleteProfileData(context.Context, *v1.DeleteProfileDataRequest) (*v1.DeleteProfileDataResponse, error)
 }
@@ -241,6 +285,10 @@ func RegisterMailboxServiceHandler(server *connect.Server, svc MailboxServiceHan
 		connect.Method{Spec: mailboxServiceListThreadMessagesSpec(), Handler: adapter.listThreadMessages},
 		connect.Method{Spec: mailboxServiceListEventsSpec(), Handler: adapter.listEvents},
 		connect.Method{Spec: mailboxServiceIngestForwardingMessageSpec(), Handler: adapter.ingestForwardingMessage},
+		connect.Method{Spec: mailboxServiceCreateDraftSpec(), Handler: adapter.createDraft},
+		connect.Method{Spec: mailboxServiceUpdateDraftSpec(), Handler: adapter.updateDraft},
+		connect.Method{Spec: mailboxServiceDeleteDraftSpec(), Handler: adapter.deleteDraft},
+		connect.Method{Spec: mailboxServiceListDraftsSpec(), Handler: adapter.listDrafts},
 		connect.Method{Spec: mailboxServiceExportProfileDataSpec(), Handler: adapter.exportProfileData},
 		connect.Method{Spec: mailboxServiceDeleteProfileDataSpec(), Handler: adapter.deleteProfileData},
 	)
@@ -299,6 +347,22 @@ func (UnimplementedMailboxServiceHandler) ListEvents(context.Context, *v1.ListEv
 
 func (UnimplementedMailboxServiceHandler) IngestForwardingMessage(context.Context, *v1.IngestForwardingMessageRequest) (*v1.IngestForwardingMessageResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "mailbox.v1.MailboxService.IngestForwardingMessage is not implemented")
+}
+
+func (UnimplementedMailboxServiceHandler) CreateDraft(context.Context, *v1.CreateDraftRequest) (*v1.CreateDraftResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mailbox.v1.MailboxService.CreateDraft is not implemented")
+}
+
+func (UnimplementedMailboxServiceHandler) UpdateDraft(context.Context, *v1.UpdateDraftRequest) (*v1.UpdateDraftResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mailbox.v1.MailboxService.UpdateDraft is not implemented")
+}
+
+func (UnimplementedMailboxServiceHandler) DeleteDraft(context.Context, *v1.DeleteDraftRequest) (*v1.DeleteDraftResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mailbox.v1.MailboxService.DeleteDraft is not implemented")
+}
+
+func (UnimplementedMailboxServiceHandler) ListDrafts(context.Context, *v1.ListDraftsRequest) (*v1.ListDraftsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mailbox.v1.MailboxService.ListDrafts is not implemented")
 }
 
 func (UnimplementedMailboxServiceHandler) ExportProfileData(context.Context, *v1.ExportProfileDataRequest) (*v1.ExportProfileDataResponse, error) {
@@ -412,6 +476,38 @@ func (c *mailboxServiceClient) ListEvents(ctx context.Context, req *v1.ListEvent
 func (c *mailboxServiceClient) IngestForwardingMessage(ctx context.Context, req *v1.IngestForwardingMessageRequest) (*v1.IngestForwardingMessageResponse, error) {
 	var res v1.IngestForwardingMessageResponse
 	if err := c.client.CallUnary(ctx, mailboxServiceIngestForwardingMessageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mailboxServiceClient) CreateDraft(ctx context.Context, req *v1.CreateDraftRequest) (*v1.CreateDraftResponse, error) {
+	var res v1.CreateDraftResponse
+	if err := c.client.CallUnary(ctx, mailboxServiceCreateDraftSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mailboxServiceClient) UpdateDraft(ctx context.Context, req *v1.UpdateDraftRequest) (*v1.UpdateDraftResponse, error) {
+	var res v1.UpdateDraftResponse
+	if err := c.client.CallUnary(ctx, mailboxServiceUpdateDraftSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mailboxServiceClient) DeleteDraft(ctx context.Context, req *v1.DeleteDraftRequest) (*v1.DeleteDraftResponse, error) {
+	var res v1.DeleteDraftResponse
+	if err := c.client.CallUnary(ctx, mailboxServiceDeleteDraftSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mailboxServiceClient) ListDrafts(ctx context.Context, req *v1.ListDraftsRequest) (*v1.ListDraftsResponse, error) {
+	var res v1.ListDraftsResponse
+	if err := c.client.CallUnary(ctx, mailboxServiceListDraftsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -585,6 +681,54 @@ func (h mailboxServiceHandler) ingestForwardingMessage(ctx context.Context, _ co
 		return err
 	}
 	res, err := h.svc.IngestForwardingMessage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mailboxServiceHandler) createDraft(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateDraftRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateDraft(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mailboxServiceHandler) updateDraft(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateDraftRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateDraft(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mailboxServiceHandler) deleteDraft(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteDraftRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteDraft(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mailboxServiceHandler) listDrafts(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListDraftsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListDrafts(ctx, &req)
 	if err != nil {
 		return err
 	}

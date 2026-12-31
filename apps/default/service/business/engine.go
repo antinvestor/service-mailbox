@@ -26,6 +26,7 @@ const (
 	ScopeConnectionsRead = "mailbox.connections.read"
 	ScopeMessagesRead    = "mailbox.messages.read"
 	ScopeEventsConsume   = "mailbox.events.consume"
+	ScopeDraftsWrite     = "mailbox.drafts.write"
 )
 
 var consumerPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
@@ -139,6 +140,7 @@ func normalizeScopes(in []string) ([]string, string, error) {
 		ScopeConnectionsRead: true,
 		ScopeMessagesRead:    true,
 		ScopeEventsConsume:   true,
+		ScopeDraftsWrite:     true,
 	}
 	if len(in) == 0 {
 		in = []string{ScopeConnectionsRead, ScopeMessagesRead, ScopeEventsConsume}
@@ -182,6 +184,23 @@ func hasScope(rawScopes, scope string) bool {
 		}
 	}
 	return false
+}
+
+func hasScopeValue(scopes []string, wanted string) bool {
+	for _, scope := range scopes {
+		if scope == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func providerCapabilitiesForScopes(scopes []string) providers.Capability {
+	caps := providers.CapabilityRead
+	if hasScopeValue(scopes, ScopeDraftsWrite) {
+		caps |= providers.CapabilityDraft
+	}
+	return caps
 }
 
 func randomToken(bytes int) (string, error) {
@@ -297,7 +316,7 @@ func (e *Engine) StartConnection(ctx context.Context, actor Actor, in StartConne
 	if purpose == "" {
 		return nil, fmt.Errorf("%w: purpose is required", ErrInvalid)
 	}
-	_, scopesJSON, err := normalizeScopes(in.Scopes)
+	scopes, scopesJSON, err := normalizeScopes(in.Scopes)
 	if err != nil {
 		return nil, err
 	}
@@ -316,6 +335,9 @@ func (e *Engine) StartConnection(ctx context.Context, actor Actor, in StartConne
 
 	switch providerName {
 	case models.ProviderForwarding:
+		if hasScopeValue(scopes, ScopeDraftsWrite) {
+			return nil, fmt.Errorf("%w: provider does not support drafts", ErrInvalid)
+		}
 		domain := strings.TrimSpace(e.Config.ForwardingDomain)
 		if domain == "" {
 			domain = "mailbox.stawi.org"
@@ -350,13 +372,22 @@ func (e *Engine) StartConnection(ctx context.Context, actor Actor, in StartConne
 			ForwardingAddress: address,
 		}, nil
 
-	case models.ProviderGmail, models.ProviderMicrosoft:
+	default:
+		// Any OAuth-based provider registered in Engine.Providers can use the
+		// same consent/PKCE flow; Gmail and Microsoft are simply the first two
+		// adapters. Non-OAuth providers (for example a future IMAP/JMAP
+		// adapter) can register their own provider implementation and branch
+		// through its Provider/AuthURL contract without engine changes.
 		if err := e.validateReturnURL(in.ReturnURL); err != nil {
 			return nil, err
 		}
 		prov, ok := e.provider(providerName)
 		if !ok {
 			return nil, fmt.Errorf("%w: provider %s is not configured", ErrInvalid, providerName)
+		}
+		providerCaps := providerCapabilitiesForScopes(scopes)
+		if providerCaps&providers.CapabilityDraft != 0 && prov.Capabilities()&providers.CapabilityDraft == 0 {
+			return nil, fmt.Errorf("%w: provider does not support drafts", ErrInvalid)
 		}
 		state, err := randomToken(32)
 		if err != nil {
@@ -392,13 +423,10 @@ func (e *Engine) StartConnection(ctx context.Context, actor Actor, in StartConne
 			return nil, err
 		}
 		return &StartConnectionOutput{
-			AuthorizationURL: prov.AuthURL(state, challenge, stateRow.LoginHint),
+			AuthorizationURL: prov.AuthURL(state, challenge, stateRow.LoginHint, providerCaps),
 			State:            state,
 			ExpiresAt:        expires,
 		}, nil
-
-	default:
-		return nil, fmt.Errorf("%w: unsupported provider", ErrInvalid)
 	}
 }
 

@@ -12,13 +12,15 @@ Any product service can ask a user to connect a mailbox under an explicit, named
 ## What it owns
 
 - Connected-mailbox lifecycle: start OAuth, callback state/PKCE validation, encrypted token storage and refresh, pause, resume, disconnect/revoke, multiple mailboxes per profile.
-- Read-only provider adapters: Gmail and Microsoft 365/Outlook first; forwarding alias as the provider-neutral fallback.
+- Provider-neutral adapters: Gmail and Microsoft 365/Outlook first-party adapters, plus forwarding aliases as the provider-neutral inbound fallback. The API, engine and datastore are provider-agnostic (`providers.Provider` + optional `DraftClient`); adding Fastmail, iCloud, Yahoo, Zoho, self-hosted IMAP or JMAP means adding an adapter and registering it in `main`, with no API/model/engine changes.
+- Permissioned drafts and reply drafts: create, update, delete and list provider-side drafts with `mailbox.drafts.write`. Drafting is an explicit opt-in scope; drafts are never sent by this service and no send RPC exists.
 - Bounded initial backfill (default 90 days, configurable up to the service cap) and incremental sync with deduplication and cursor state.
 - Normalized message/thread metadata and a short-lived encrypted body cache. Consumers fetch message bodies on demand through the API; whole mailboxes are not copied to consumers.
 - Per-consumer user grants. A grant is bound to the service subject that requested consent and to explicit scopes:
   - `mailbox.connections.read`
   - `mailbox.messages.read`
   - `mailbox.events.consume`
+  - `mailbox.drafts.write` (explicit opt-in: create/update/delete/list drafts and reply drafts)
 - Ordered, idempotent stream events on a durable outbox (`mailbox_events.sequence`) plus platform queue topics.
 - Profile export and erase for the mailbox's own connection, grant, message and event records.
 
@@ -41,7 +43,8 @@ Any product service can ask a user to connect a mailbox under an explicit, named
    ```
    Or subscribes to the platform queue topics (`mailbox.v1.message.received`, etc.) and uses `ListEvents` as the durable catch-up/cursor.
 5. When the consumer needs content (for example Stawi CV application extraction), it calls `GetMessage(message_id, include_body=true)` only for the message it is processing. The service fetches the body from the provider if needed and caches it encrypted for a short TTL. Links and content are untrusted data.
-6. The user can view connections/grants, pause/resume, revoke a grant or disconnect. Disconnect revokes tokens and active grants, clears cached bodies and emits `connection.disconnected`. `DeleteProfileData` erases mailbox records for the profile.
+6. With a `mailbox.drafts.write` grant, a consumer can create a new draft or a reply/reply-all draft (`CreateDraft`), edit it (`UpdateDraft`), delete it (`DeleteDraft`) or list drafts (`ListDrafts`). The service creates a provider-side draft; it never sends. The user reviews/sends from their mail client.
+7. The user can view connections/grants, pause/resume, revoke a grant or disconnect. Disconnect revokes tokens and active grants, clears cached bodies and emits `connection.disconnected`. `DeleteProfileData` erases mailbox records for the profile, including stored draft metadata/text.
 
 ## Go consumer snippet
 
@@ -67,6 +70,10 @@ start, err := client.StartConnection(ctx, mailboxv1.Provider_PROVIDER_GMAIL,
 
 page, err := client.ListEvents(ctx, "", lastSequence, 100)
 // ... process page.GetEvents(), save page.GetNextSequence()
+
+draft, err := client.CreateDraft(ctx, connectionID, nil, nil, nil,
+    "", "Thanks, Tuesday works.", messageID, true, "reply-1")
+// review/persist draft.GetDraft(); send happens in the user's mail client
 ```
 
 ## Configuration
@@ -100,9 +107,10 @@ Setup (`DO_SETUP=true` or `setup`) migrates the datastore and registers the `ser
 
 ## Provider setup notes
 
-- **Gmail:** enable Gmail API, create a Web OAuth client with the callback URL, configure only `https://www.googleapis.com/auth/gmail.readonly`. The adapter uses `access_type=offline`, `prompt=consent`, S256 PKCE and read-only scopes.
-- **Microsoft:** register an app with redirect URI, delegated permissions `offline_access`, `User.Read`, `Mail.Read`; callback uses S256 PKCE. Graph reads `/me/messages` and fetches bodies only on demand.
-- **Forwarding:** generate a per-user alias. The internal forwarding bridge calls `IngestForwardingMessage` with verified delivery headers and the alias; first delivery marks the connection verified. Never accept mailbox passwords or IMAP passwords.
+- **Gmail:** enable Gmail API, create a Web OAuth client with the callback URL. Read sync uses `https://www.googleapis.com/auth/gmail.readonly`; requesting drafts adds `https://www.googleapis.com/auth/gmail.compose`. The adapter uses `access_type=offline`, `prompt=consent`, S256 PKCE and incremental consent (`include_granted_scopes`).
+- **Microsoft:** register an app with redirect URI, delegated permissions `offline_access`, `User.Read`, `Mail.Read`; requesting drafts asks for `Mail.ReadWrite` (not `Mail.Send`). Callback uses S256 PKCE. Graph reads `/me/messages`, fetches bodies only on demand and creates reply/new drafts through Graph message APIs.
+- **Forwarding:** generate a per-user alias. The internal forwarding bridge calls `IngestForwardingMessage` with verified delivery headers and the alias; first delivery marks the connection verified. Forwarding is inbound-only and read-only; it cannot create drafts.
+- **Other mailbox providers:** the `providers.Provider` contract is provider-neutral. Add an adapter (for example generic IMAP/SMTP or JMAP) implementing `Provider` and optionally `DraftClient`, register it in `providers`/`main`, and the same consent, grants, connection, sync, draft and event APIs apply without engine, proto or database changes beyond a new provider enum value in the contract.
 
 ## Tests
 

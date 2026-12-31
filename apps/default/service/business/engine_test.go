@@ -4,6 +4,7 @@ package business_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -133,26 +134,54 @@ func (s *EngineSuite) TearDownSuite() {
 
 // fakeProvider is a controllable read-only provider for engine tests.
 type fakeProvider struct {
-	name       string
-	address    string
-	refresh    int
-	lastToken  string
-	listErr    error
-	messages   []providers.Message
-	bodies     map[string]string
-	fetchCount int
+	name        string
+	address     string
+	refresh     int
+	lastToken   string
+	listErr     error
+	messages    []providers.Message
+	bodies      map[string]string
+	fetchCount  int
+	scopes      []string
+	draftCalls  int
+	updateCalls int
+	deleteCalls int
+	draftErr    error
+	lastDraft   providers.DraftInput
+	lastDraftID string
+	lastCaps    providers.Capability
 }
 
 func (f *fakeProvider) Name() string { return f.name }
-func (f *fakeProvider) AuthURL(state, challenge, _ string) string {
+func (f *fakeProvider) Capabilities() providers.Capability {
+	return providers.CapabilityRead | providers.CapabilityDraft
+}
+func (f *fakeProvider) ScopesFor(caps providers.Capability) []string {
+	if caps&providers.CapabilityDraft != 0 {
+		return []string{providers.ScopeGmailRead, providers.ScopeGmailDraft}
+	}
+	return []string{providers.ScopeGmailRead}
+}
+func (f *fakeProvider) GrantSupports(granted []string, caps providers.Capability) bool {
+	if caps&providers.CapabilityDraft != 0 {
+		return providers.HasScope(granted, providers.ScopeGmailDraft)
+	}
+	return providers.HasScope(granted, providers.ScopeGmailRead)
+}
+func (f *fakeProvider) AuthURL(state, challenge, _ string, caps providers.Capability) string {
+	f.lastCaps = caps
 	return "https://provider.test/authorize?state=" + url.QueryEscape(state) + "&code_challenge=" + url.QueryEscape(challenge)
 }
 func (f *fakeProvider) Exchange(_ context.Context, code, _ string) (providers.Tokens, error) {
+	scopes := f.scopes
+	if len(scopes) == 0 {
+		scopes = []string{providers.ScopeGmailRead}
+	}
 	return providers.Tokens{
 		AccessToken:  "access-" + code,
 		RefreshToken: "refresh-" + code,
 		ExpiresAt:    time.Date(2026, 12, 30, 11, 0, 0, 0, time.UTC),
-		Scopes:       []string{providers.ScopeGmail},
+		Scopes:       scopes,
 	}, nil
 }
 func (f *fakeProvider) Refresh(_ context.Context, refreshToken string) (providers.Tokens, error) {
@@ -160,11 +189,15 @@ func (f *fakeProvider) Refresh(_ context.Context, refreshToken string) (provider
 	if refreshToken == "refresh-broken" {
 		return providers.Tokens{}, errors.New("refresh denied")
 	}
+	scopes := f.scopes
+	if len(scopes) == 0 {
+		scopes = []string{providers.ScopeGmailRead}
+	}
 	return providers.Tokens{
 		AccessToken:  "refreshed-access",
 		RefreshToken: refreshToken,
 		ExpiresAt:    time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC),
-		Scopes:       []string{providers.ScopeGmail},
+		Scopes:       scopes,
 	}, nil
 }
 func (f *fakeProvider) Profile(context.Context, string) (string, error) {
@@ -183,6 +216,33 @@ func (f *fakeProvider) FetchBody(_ context.Context, _, providerMessageID string)
 		return body, nil
 	}
 	return "body for " + providerMessageID, nil
+}
+func (f *fakeProvider) CreateDraft(_ context.Context, _, _ string, in providers.DraftInput) (providers.DraftResult, error) {
+	f.draftCalls++
+	f.lastDraft = in
+	if f.draftErr != nil {
+		return providers.DraftResult{}, f.draftErr
+	}
+	return providers.DraftResult{ProviderDraftID: "pdraft-1", ProviderMessageID: "pmsg-1", ThreadID: func() string {
+		if in.InReplyTo != nil {
+			return in.InReplyTo.ThreadID
+		}
+		return ""
+	}()}, nil
+}
+func (f *fakeProvider) UpdateDraft(_ context.Context, _, _, providerDraftID string, in providers.DraftInput) (providers.DraftResult, error) {
+	f.updateCalls++
+	f.lastDraft = in
+	f.lastDraftID = providerDraftID
+	if f.draftErr != nil {
+		return providers.DraftResult{}, f.draftErr
+	}
+	return providers.DraftResult{ProviderDraftID: providerDraftID, ProviderMessageID: "pmsg-1", ThreadID: ""}, nil
+}
+func (f *fakeProvider) DeleteDraft(_ context.Context, _, providerDraftID string) error {
+	f.deleteCalls++
+	f.lastDraftID = providerDraftID
+	return f.draftErr
 }
 
 type emittedEvent struct {
@@ -277,12 +337,17 @@ func (s *EngineSuite) serviceActor(subject string) business.Actor {
 }
 
 func (s *EngineSuite) connectGmail(t *testing.T, engine *business.Engine, profile, consumer string) string {
+	return s.connectGmailScopes(t, engine, profile, consumer, nil)
+}
+
+func (s *EngineSuite) connectGmailScopes(t *testing.T, engine *business.Engine, profile, consumer string, scopes []string) string {
 	ctx := context.Background()
 	out, err := engine.StartConnection(ctx, s.serviceActor(consumer), business.StartConnectionInput{
 		Provider:  models.ProviderGmail,
 		ReturnURL: "https://stawicv.test/settings/email",
 		Consumer:  consumer,
 		Purpose:   "application updates",
+		Scopes:    scopes,
 		ProfileID: profile,
 	})
 	require.NoError(t, err)
@@ -736,4 +801,201 @@ func (s *EngineSuite) TestRunSyncRefreshAndErrors() {
 // Test functions if the file is edited later.
 func (s *EngineSuite) TestSuiteIsWired() {
 	require.NotNil(s.T(), s.store)
+}
+
+func (s *EngineSuite) TestDraftCreateReplyUpdateDeleteAndIsolation() {
+	ctx := context.Background()
+	prov := gmailFake()
+	prov.scopes = []string{providers.ScopeGmailRead, providers.ScopeGmailDraft}
+	prov.messages = []providers.Message{{
+		ProviderMessageID: "m1", ThreadID: "t1", Direction: providers.DirectionInbound,
+		FromAddress: "recruiter@employer.test", ToAddresses: []string{"candidate@example.com"},
+		CcAddresses: []string{"manager@employer.test"},
+		Subject:     "Interview invite", Snippet: "Can you meet", ReceivedAt: s.clock.Add(-time.Hour),
+	}}
+	emitter := &fakeEmitter{}
+	engine := s.newEngine(map[string]providers.Provider{models.ProviderGmail: prov}, emitter)
+	connID := s.connectGmailScopes(s.T(), engine, "user-draft", "svc-cv",
+		[]string{business.ScopeConnectionsRead, business.ScopeMessagesRead, business.ScopeEventsConsume, business.ScopeDraftsWrite})
+	require.NotZero(s.T(), prov.lastCaps&providers.CapabilityDraft)
+	_, err := engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	page, err := engine.ListMessages(ctx, s.serviceActor("svc-cv"), "user-draft", nil, 10, "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), page.Messages, 1)
+	originalID := page.Messages[0].ID
+
+	draft, duplicate, err := engine.CreateDraft(ctx, s.serviceActor("svc-cv"), business.CreateDraftInput{
+		ConnectionID:       connID,
+		BodyText:           "Thanks, Tuesday works.",
+		InReplyToMessageID: originalID,
+		ReplyAll:           true,
+		IdempotencyKey:     "draft-idem-1",
+	})
+	require.NoError(s.T(), err)
+	require.False(s.T(), duplicate)
+	require.NotEmpty(s.T(), draft.Draft.ID)
+	require.Equal(s.T(), "pdraft-1", draft.Draft.ProviderDraftID)
+	require.Equal(s.T(), "pmsg-1", draft.Draft.ProviderMessageID)
+	require.Equal(s.T(), "t1", draft.Draft.ThreadID)
+	require.Equal(s.T(), originalID, draft.Draft.InReplyToMessageID)
+	require.Equal(s.T(), "Thanks, Tuesday works.", draft.BodyText)
+	require.Equal(s.T(), "Re: Interview invite", draft.Draft.Subject)
+	require.Equal(s.T(), []string{"recruiter@employer.test"}, decodeAddresses(draft.Draft.ToAddresses))
+	require.Equal(s.T(), []string{"manager@employer.test"}, decodeAddresses(draft.Draft.CcAddresses))
+	require.NotNil(s.T(), prov.lastDraft.InReplyTo)
+	require.Equal(s.T(), "m1", prov.lastDraft.InReplyTo.ProviderMessageID)
+	require.Equal(s.T(), "t1", prov.lastDraft.InReplyTo.ThreadID)
+	require.Equal(s.T(), 1, prov.draftCalls)
+
+	// The stored draft body is encrypted, not plaintext.
+	stored, err := engine.Store.Draft(business.SystemScope(ctx, "test read"), draft.Draft.ID)
+	require.NoError(s.T(), err)
+	require.NotContains(s.T(), stored.BodyCipher, "Thanks, Tuesday works.")
+	decrypted, err := engine.Crypto.Decrypt(stored.BodyCipher)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "Thanks, Tuesday works.", decrypted)
+
+	// Replaying the idempotency key returns the existing draft without a new provider call.
+	again, duplicate, err := engine.CreateDraft(ctx, s.serviceActor("svc-cv"), business.CreateDraftInput{
+		ConnectionID:       connID,
+		BodyText:           "Different text",
+		InReplyToMessageID: originalID,
+		IdempotencyKey:     "draft-idem-1",
+	})
+	require.NoError(s.T(), err)
+	require.True(s.T(), duplicate)
+	require.Equal(s.T(), draft.Draft.ID, again.Draft.ID)
+	require.Equal(s.T(), "Thanks, Tuesday works.", again.BodyText)
+	require.Equal(s.T(), 1, prov.draftCalls)
+
+	// Another consumer can neither create nor read/change drafts on this connection.
+	_, _, err = engine.CreateDraft(ctx, s.serviceActor("svc-other"), business.CreateDraftInput{
+		ConnectionID: connID, ToAddresses: []string{"x@example.com"}, Subject: "x", BodyText: "x",
+	})
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+	_, err = engine.UpdateDraft(ctx, s.serviceActor("svc-other"), business.UpdateDraftInput{
+		DraftID: draft.Draft.ID, ToAddresses: []string{"x@example.com"}, Subject: "x", BodyText: "x",
+	})
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+	otherDrafts, err := engine.ListDrafts(ctx, s.serviceActor("svc-other"), "user-draft", "", 10)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), otherDrafts)
+
+	// Update a reply draft keeps the thread and body; list decrypts for owner and consumer.
+	prov.lastDraft = providers.DraftInput{}
+	updated, err := engine.UpdateDraft(ctx, s.serviceActor("svc-cv"), business.UpdateDraftInput{
+		DraftID:     draft.Draft.ID,
+		ToAddresses: []string{"recruiter@employer.test"},
+		Subject:     "Re: Interview invite",
+		BodyText:    "Edited reply.",
+	})
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "Edited reply.", updated.BodyText)
+	require.Equal(s.T(), 1, prov.updateCalls)
+	require.NotNil(s.T(), prov.lastDraft.InReplyTo)
+	require.Equal(s.T(), "m1", prov.lastDraft.InReplyTo.ProviderMessageID)
+	require.Equal(s.T(), "t1", prov.lastDraft.InReplyTo.ThreadID)
+	require.Equal(s.T(), "Edited reply.", prov.lastDraft.BodyText)
+
+	ownerDrafts, err := engine.ListDrafts(ctx, s.actor("user-draft"), "", "", 10)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), ownerDrafts, 1)
+	require.Equal(s.T(), "Edited reply.", ownerDrafts[0].BodyText)
+	serviceDrafts, err := engine.ListDrafts(ctx, s.serviceActor("svc-cv"), "user-draft", connID, 10)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), serviceDrafts, 1)
+
+	// Delete removes the provider draft and the stored row.
+	require.NoError(s.T(), engine.DeleteDraft(ctx, s.serviceActor("svc-cv"), draft.Draft.ID))
+	require.Equal(s.T(), 1, prov.deleteCalls)
+	require.Equal(s.T(), "pdraft-1", prov.lastDraftID)
+	draftsAfter, err := engine.ListDrafts(ctx, s.actor("user-draft"), "", "", 10)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), draftsAfter)
+	_, err = engine.UpdateDraft(ctx, s.actor("user-draft"), business.UpdateDraftInput{
+		DraftID: draft.Draft.ID, ToAddresses: []string{"recruiter@employer.test"}, BodyText: "x",
+	})
+	require.ErrorIs(s.T(), err, business.ErrNotFound)
+
+	// A provider failure creates no stored draft.
+	prov.draftErr = errors.New("provider down")
+	_, _, err = engine.CreateDraft(ctx, s.actor("user-draft"), business.CreateDraftInput{
+		ConnectionID: connID, ToAddresses: []string{"recruiter@employer.test"}, Subject: "Hello", BodyText: "Hi",
+	})
+	require.ErrorIs(s.T(), err, business.ErrProvider)
+	draftsAfter, err = engine.ListDrafts(ctx, s.actor("user-draft"), "", "", 10)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), draftsAfter)
+}
+
+func (s *EngineSuite) TestDraftRequiresProviderAndGrantPermission() {
+	ctx := context.Background()
+	// Read-only provider scopes: even with draft grant scope, provider refuses drafts.
+	prov := gmailFake()
+	emitter := &fakeEmitter{}
+	engine := s.newEngine(map[string]providers.Provider{models.ProviderGmail: prov}, emitter)
+	connID := s.connectGmailScopes(s.T(), engine, "user-readonly", "svc-cv",
+		[]string{business.ScopeConnectionsRead, business.ScopeMessagesRead, business.ScopeDraftsWrite})
+	require.NotZero(s.T(), prov.lastCaps&providers.CapabilityDraft)
+	_, _, err := engine.CreateDraft(ctx, s.serviceActor("svc-cv"), business.CreateDraftInput{
+		ConnectionID: connID, ToAddresses: []string{"recruiter@employer.test"}, Subject: "Hello", BodyText: "Hi",
+	})
+	require.ErrorIs(s.T(), err, business.ErrConflict)
+
+	// Provider grants print permission, but the consumer grant lacks drafts.write.
+	prov.scopes = []string{providers.ScopeGmailRead, providers.ScopeGmailDraft}
+	connReadGrant := s.connectGmailScopes(s.T(), engine, "user-readgrant", "svc-cv", nil)
+	require.Zero(s.T(), prov.lastCaps&providers.CapabilityDraft)
+	_, _, err = engine.CreateDraft(ctx, s.serviceActor("svc-cv"), business.CreateDraftInput{
+		ConnectionID: connReadGrant, ToAddresses: []string{"recruiter@employer.test"}, Subject: "Hello", BodyText: "Hi",
+	})
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+}
+
+func decodeAddresses(raw string) []string {
+	var out []string
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func (s *EngineSuite) TestArbitraryProviderAdapterUsesSameDraftFlow() {
+	ctx := context.Background()
+	prov := gmailFake()
+	prov.name = "fastmail"
+	prov.scopes = []string{providers.ScopeGmailRead, providers.ScopeGmailDraft}
+	prov.messages = []providers.Message{{
+		ProviderMessageID: "fm-1", ThreadID: "fm-t1", Direction: providers.DirectionInbound,
+		FromAddress: "recruiter@employer.test", ToAddresses: []string{"candidate@example.com"},
+		Subject: "Role", ReceivedAt: s.clock.Add(-time.Hour),
+	}}
+	engine := s.newEngine(map[string]providers.Provider{"fastmail": prov}, &fakeEmitter{})
+	out, err := engine.StartConnection(ctx, s.serviceActor("svc-cv"), business.StartConnectionInput{
+		Provider:  "fastmail",
+		ReturnURL: "https://stawicv.test/settings/email",
+		Consumer:  "stawi-cv",
+		Purpose:   "drafts",
+		Scopes:    []string{business.ScopeMessagesRead, business.ScopeEventsConsume, business.ScopeDraftsWrite},
+		ProfileID: "user-fastmail",
+	})
+	require.NoError(s.T(), err)
+	require.NotEmpty(s.T(), out.State)
+	redirect, err := engine.CompleteOAuth(ctx, "fastmail", out.State, "code-fastmail", "")
+	require.NoError(s.T(), err)
+	require.Contains(s.T(), redirect, "mailbox_status=connected")
+	connID := redirect[strings.Index(redirect, "connection_id=")+len("connection_id="):]
+	if i := strings.Index(connID, "&"); i >= 0 {
+		connID = connID[:i]
+	}
+	_, err = engine.RunSync(ctx, connID, 0)
+	require.NoError(s.T(), err)
+	page, err := engine.ListMessages(ctx, s.serviceActor("svc-cv"), "user-fastmail", nil, 10, "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), page.Messages, 1)
+	draft, _, err := engine.CreateDraft(ctx, s.serviceActor("svc-cv"), business.CreateDraftInput{
+		ConnectionID: connID, InReplyToMessageID: page.Messages[0].ID, BodyText: "Reply via any adapter",
+	})
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "Re: Role", draft.Draft.Subject)
+	require.Equal(s.T(), "fm-1", prov.lastDraft.InReplyTo.ProviderMessageID)
 }

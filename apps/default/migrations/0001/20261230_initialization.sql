@@ -126,6 +126,41 @@ CREATE INDEX IF NOT EXISTS idx_mailbox_messages_thread
 
 CREATE SEQUENCE IF NOT EXISTS mailbox_event_seq;
 
+CREATE TABLE IF NOT EXISTS mailbox_drafts (
+    id varchar(50) PRIMARY KEY,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    modified_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by varchar(50) NOT NULL DEFAULT '',
+    modified_by varchar(50) NOT NULL DEFAULT '',
+    version integer NOT NULL DEFAULT 0,
+    tenant_id varchar(50) NOT NULL DEFAULT '',
+    partition_id varchar(50) NOT NULL DEFAULT '',
+    access_id varchar(50) NOT NULL DEFAULT '',
+    deleted_at timestamptz,
+    connection_id varchar(50) NOT NULL,
+    profile_id varchar(80) NOT NULL,
+    provider_draft_id varchar(320) NOT NULL,
+    provider_message_id varchar(320) NOT NULL DEFAULT '',
+    thread_id varchar(320) NOT NULL DEFAULT '',
+    in_reply_to_message_id varchar(50) NOT NULL DEFAULT '',
+    to_addresses jsonb NOT NULL DEFAULT '[]',
+    cc_addresses jsonb NOT NULL DEFAULT '[]',
+    bcc_addresses jsonb NOT NULL DEFAULT '[]',
+    subject text NOT NULL DEFAULT '',
+    body_cipher text NOT NULL DEFAULT '',
+    idempotency_key varchar(200) NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_mailbox_drafts_idem
+    ON mailbox_drafts (profile_id, idempotency_key)
+    WHERE idempotency_key <> '' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_mailbox_drafts_provider
+    ON mailbox_drafts (connection_id, provider_draft_id)
+    WHERE provider_draft_id <> '' AND deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_mailbox_drafts_conn
+    ON mailbox_drafts (connection_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mailbox_drafts_profile
+    ON mailbox_drafts (profile_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS mailbox_events (
     id varchar(50) PRIMARY KEY,
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
