@@ -30,9 +30,10 @@ const (
 	imapTLSModeNone     = "none"
 )
 
-// ImapCredentials is the encrypted per-connection configuration blob for a
-// generic IMAP/SMTP mailbox. The whole JSON value is stored encrypted in
-// mailbox_connections.access_token_cipher; it is never returned by the API.
+// ImapCredentials is the in-memory per-connection configuration for a generic
+// IMAP/SMTP mailbox. Its non-secret part is stored on the connection row and
+// its passwords are stored as a secret setting in the Settings Service; the
+// combined value is never returned by the API.
 type ImapCredentials struct {
 	IMAPHost     string `json:"imap_host"`
 	IMAPPort     int    `json:"imap_port"`
@@ -46,6 +47,59 @@ type ImapCredentials struct {
 	SMTPTLSMode  string `json:"smtp_tls_mode,omitempty"`
 	SMTPUsername string `json:"smtp_username,omitempty"`
 	SMTPPassword string `json:"smtp_password,omitempty"`
+}
+
+// ImapPublicConfig is the non-secret part of an IMAP/SMTP connection, stored
+// on the mailbox connection and safe to expose to its owner.
+type ImapPublicConfig struct {
+	IMAPHost     string `json:"imap_host"`
+	IMAPPort     int    `json:"imap_port"`
+	IMAPTLSMode  string `json:"imap_tls_mode"`
+	Username     string `json:"username"`
+	EmailAddress string `json:"email_address,omitempty"`
+
+	SMTPHost     string `json:"smtp_host,omitempty"`
+	SMTPPort     int    `json:"smtp_port,omitempty"`
+	SMTPTLSMode  string `json:"smtp_tls_mode,omitempty"`
+	SMTPUsername string `json:"smtp_username,omitempty"`
+}
+
+// ImapSecret is the write-only password material for an IMAP/SMTP
+// connection, stored as a secret setting in the Settings Service.
+type ImapSecret struct {
+	Password     string `json:"password"`
+	SMTPPassword string `json:"smtp_password,omitempty"`
+}
+
+// Public returns the non-secret configuration of the credentials.
+func (c *ImapCredentials) Public() ImapPublicConfig {
+	if c == nil {
+		return ImapPublicConfig{}
+	}
+	return ImapPublicConfig{
+		IMAPHost: c.IMAPHost, IMAPPort: c.IMAPPort, IMAPTLSMode: c.IMAPTLSMode,
+		Username: c.Username, EmailAddress: c.EmailAddress,
+		SMTPHost: c.SMTPHost, SMTPPort: c.SMTPPort, SMTPTLSMode: c.SMTPTLSMode,
+		SMTPUsername: c.SMTPUsername,
+	}
+}
+
+// Secret returns the password material of the credentials.
+func (c *ImapCredentials) Secret() ImapSecret {
+	if c == nil {
+		return ImapSecret{}
+	}
+	return ImapSecret{Password: c.Password, SMTPPassword: c.SMTPPassword}
+}
+
+// WithSecret combines non-secret configuration with password material.
+func (p ImapPublicConfig) WithSecret(secret ImapSecret) ImapCredentials {
+	return ImapCredentials{
+		IMAPHost: p.IMAPHost, IMAPPort: p.IMAPPort, IMAPTLSMode: p.IMAPTLSMode,
+		Username: p.Username, Password: secret.Password, EmailAddress: p.EmailAddress,
+		SMTPHost: p.SMTPHost, SMTPPort: p.SMTPPort, SMTPTLSMode: p.SMTPTLSMode,
+		SMTPUsername: p.SMTPUsername, SMTPPassword: secret.SMTPPassword,
+	}
 }
 
 // Normalise fills defaults and trims whitespace without logging secrets.

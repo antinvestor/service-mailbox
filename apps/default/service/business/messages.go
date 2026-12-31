@@ -425,9 +425,9 @@ func (e *Engine) ExportProfileData(ctx context.Context, actor Actor, profileID s
 		return nil, err
 	}
 	for i := range connections {
-		// Never export provider credentials or refresh state.
-		connections[i].AccessTokenCipher = ""
-		connections[i].RefreshTokenCipher = ""
+		// Never export provider credentials or refresh state. Non-secret
+		// IMAP server settings stay on the connection; passwords and tokens
+		// live only in the Settings Service.
 		connections[i].TokenExpiresAt = nil
 	}
 	for i := range messages {
@@ -457,7 +457,20 @@ func (e *Engine) DeleteProfileData(ctx context.Context, actor Actor, profileID s
 	if err != nil {
 		return repository.DeleteCounts{}, err
 	}
-	return e.Store.DeleteProfileData(e.sys(ctx, "erase mailbox profile"), target)
+	sys := e.sys(ctx, "erase mailbox profile")
+	connections, err := e.Store.ConnectionsByProfile(sys, target, true)
+	if err != nil {
+		return repository.DeleteCounts{}, err
+	}
+	// Delete the secret settings first: if the Settings Service cannot erase
+	// them, keep the local rows so the caller can retry and nothing is left
+	// orphaned. Deleting an absent credential is idempotent.
+	for i := range connections {
+		if err = e.deleteCredential(sys, &connections[i]); err != nil {
+			return repository.DeleteCounts{}, err
+		}
+	}
+	return e.Store.DeleteProfileData(sys, target)
 }
 
 func deriveSnippet(body string) string {

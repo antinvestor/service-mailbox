@@ -4,26 +4,27 @@ package config
 import fconfig "github.com/pitabwire/frame/v3/config"
 
 // MailboxConfig is the process configuration for the shared mailbox service.
-// Provider OAuth credentials are secrets and live only in this service.
+// Per-mailbox credentials and provider OAuth client credentials live in the
+// Settings Service (module mailbox), never in environment variables or the
+// mailbox datastore. MAILBOX_ENCRYPTION_KEY only protects local transient
+// data (the short-lived message body cache and OAuth PKCE verifier).
 type MailboxConfig struct {
 	fconfig.ConfigurationDefault
 
-	PublicBaseURL    string `env:"MAILBOX_PUBLIC_BASE_URL" envDefault:"https://api.stawi.org"`
-	EncryptionKey    string `env:"MAILBOX_ENCRYPTION_KEY" envDefault:""`
-	ForwardingDomain string `env:"MAILBOX_FORWARDING_DOMAIN" envDefault:"mailbox.stawi.org"`
+	PublicBaseURL                        string `env:"MAILBOX_PUBLIC_BASE_URL" envDefault:"https://api.stawi.org"`
+	EncryptionKey                        string `env:"MAILBOX_ENCRYPTION_KEY" envDefault:""`
+	SettingsServiceURI                   string `env:"SETTINGS_SERVICE_URI" envDefault:""`
+	SettingsServiceWorkloadAPITargetPath string `env:"SETTINGS_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:"/ns/profile/sa/service-settings"`
+	ForwardingDomain                     string `env:"MAILBOX_FORWARDING_DOMAIN" envDefault:"mailbox.stawi.org"`
 
 	AllowedReturnHosts string `env:"MAILBOX_ALLOWED_RETURN_HOSTS" envDefault:""`
 	AllowedImapHosts   string `env:"MAILBOX_IMAP_ALLOWED_HOSTS" envDefault:""`
 
-	GmailClientID     string `env:"MAILBOX_GMAIL_CLIENT_ID" envDefault:""`
-	GmailClientSecret string `env:"MAILBOX_GMAIL_CLIENT_SECRET" envDefault:""`
-	GmailRedirectURI  string `env:"MAILBOX_GMAIL_REDIRECT_URI" envDefault:""`
-	GmailAuthURL      string `env:"MAILBOX_GMAIL_AUTH_URL" envDefault:"https://accounts.google.com/o/oauth2/v2/auth"`
-	GmailTokenURL     string `env:"MAILBOX_GMAIL_TOKEN_URL" envDefault:"https://oauth2.googleapis.com/token"`
-	GmailAPIBaseURL   string `env:"MAILBOX_GMAIL_API_BASE_URL" envDefault:"https://gmail.googleapis.com/gmail/v1"`
+	GmailRedirectURI string `env:"MAILBOX_GMAIL_REDIRECT_URI" envDefault:""`
+	GmailAuthURL     string `env:"MAILBOX_GMAIL_AUTH_URL" envDefault:"https://accounts.google.com/o/oauth2/v2/auth"`
+	GmailTokenURL    string `env:"MAILBOX_GMAIL_TOKEN_URL" envDefault:"https://oauth2.googleapis.com/token"`
+	GmailAPIBaseURL  string `env:"MAILBOX_GMAIL_API_BASE_URL" envDefault:"https://gmail.googleapis.com/gmail/v1"`
 
-	MicrosoftClientID     string `env:"MAILBOX_MICROSOFT_CLIENT_ID" envDefault:""`
-	MicrosoftClientSecret string `env:"MAILBOX_MICROSOFT_CLIENT_SECRET" envDefault:""`
 	MicrosoftRedirectURI  string `env:"MAILBOX_MICROSOFT_REDIRECT_URI" envDefault:""`
 	MicrosoftTenant       string `env:"MAILBOX_MICROSOFT_TENANT" envDefault:"common"`
 	MicrosoftAuthBaseURL  string `env:"MAILBOX_MICROSOFT_AUTH_BASE_URL" envDefault:"https://login.microsoftonline.com"`

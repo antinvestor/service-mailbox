@@ -188,13 +188,12 @@ func (s *Store) RevokeConnection(ctx context.Context, id string, now time.Time) 
 	return s.write(ctx).Transaction(func(tx *gorm.DB) error {
 		res := tx.Table("mailbox_connections").Where("id = ? AND status <> ?", id, models.StatusRevoked).
 			Updates(map[string]any{
-				"status":               models.StatusRevoked,
-				"access_token_cipher":  "",
-				"refresh_token_cipher": "",
-				"token_expires_at":     nil,
-				"sync_cursor":          "",
-				"modified_at":          now,
-				"version":              gorm.Expr("version + 1"),
+				"status":           models.StatusRevoked,
+				"imap_config":      "{}",
+				"token_expires_at": nil,
+				"sync_cursor":      "",
+				"modified_at":      now,
+				"version":          gorm.Expr("version + 1"),
 			})
 		if res.Error != nil {
 			return fmt.Errorf("revoke connection: %w", res.Error)

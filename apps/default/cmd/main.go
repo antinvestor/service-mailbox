@@ -3,13 +3,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"buf.build/gen/go/antinvestor/settingz/connectrpc/go/v2/settings/v1/settingsv1connect"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	apis "github.com/antinvestor/common/v3"
+	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/permissions"
+	"github.com/antinvestor/common/v3/servicecatalog"
 	mailboxv1 "github.com/antinvestor/service-mailbox/apps/default/gen/mailbox/v1"
 	"github.com/antinvestor/service-mailbox/apps/default/gen/mailbox/v1/mailboxv1connect"
 	"github.com/pitabwire/frame/v3"
@@ -74,19 +79,25 @@ func main() {
 		log.WithError(err).Fatal("invalid mailbox encryption configuration")
 		return
 	}
+	settingsCli, err := setupSettingsClient(ctx, cfg)
+	if err != nil {
+		log.WithError(err).Fatal("could not setup settings service client")
+		return
+	}
 	engineConfig, err := buildEngineConfig(cfg)
 	if err != nil {
 		log.WithError(err).Fatal("invalid mailbox configuration")
 		return
 	}
-	registry := buildProviders(cfg)
+	registry := buildProviders(ctx, cfg, settingsCli)
 	pool := mgr.GetPool(ctx, datastore.DefaultPoolName)
 	engine := &business.Engine{
-		Store:     repository.NewStore(pool),
-		Crypto:    crypto,
-		Providers: registry,
-		Now:       time.Now,
-		Config:    engineConfig,
+		Store:       repository.NewStore(pool),
+		Crypto:      crypto,
+		Credentials: business.NewSettingsCredentialStore(settingsCli),
+		Providers:   registry,
+		Now:         time.Now,
+		Config:      engineConfig,
 	}
 
 	server := &handlers.Server{Engine: engine}
@@ -166,38 +177,62 @@ func buildEngineConfig(cfg config.MailboxConfig) (business.Config, error) {
 	}, nil
 }
 
-func buildProviders(cfg config.MailboxConfig) map[string]providers.Provider {
+func setupSettingsClient(
+	ctx context.Context,
+	cfg config.MailboxConfig,
+) (settingsv1connect.SettingsServiceClient, error) {
+	if strings.TrimSpace(cfg.SettingsServiceURI) == "" {
+		return nil, errors.New("SETTINGS_SERVICE_URI is required")
+	}
+	return connection.NewServiceClient(ctx, &cfg, apis.ServiceTarget{
+		Endpoint:              cfg.SettingsServiceURI,
+		WorkloadAPITargetPath: cfg.SettingsServiceWorkloadAPITargetPath,
+		ServiceID:             servicecatalog.ServiceSettings,
+	}, settingsv1connect.NewSettingsServiceClient)
+}
+
+func buildProviders(
+	ctx context.Context,
+	cfg config.MailboxConfig,
+	settingsCli settingsv1connect.SettingsServiceClient,
+) map[string]providers.Provider {
 	registry := make(map[string]providers.Provider)
-	registry[models.ProviderImap] = providers.NewIMAP()
 	base := strings.TrimRight(cfg.PublicBaseURL, "/")
 	gmailRedirect := cfg.GmailRedirectURI
 	if gmailRedirect == "" {
 		gmailRedirect = base + "/mailbox/oauth/gmail/callback"
 	}
-	if cfg.GmailClientID != "" && cfg.GmailClientSecret != "" {
+	gmailCreds, err := business.LoadProviderOAuthCredentials(ctx, settingsCli, models.ProviderGmail)
+	if err == nil {
 		registry[models.ProviderGmail] = providers.NewGmail(providers.GmailConfig{
-			ClientID:     cfg.GmailClientID,
-			ClientSecret: cfg.GmailClientSecret,
+			ClientID:     gmailCreds.ClientID,
+			ClientSecret: gmailCreds.ClientSecret,
 			RedirectURI:  gmailRedirect,
 			AuthURL:      cfg.GmailAuthURL,
 			TokenURL:     cfg.GmailTokenURL,
 			APIBaseURL:   cfg.GmailAPIBaseURL,
 		})
+	} else if !errors.Is(err, business.ErrCredentialNotFound) {
+		util.Log(ctx).WithError(err).Warn("mailbox: gmail provider disabled; settings credential unavailable")
 	}
 	microsoftRedirect := cfg.MicrosoftRedirectURI
 	if microsoftRedirect == "" {
 		microsoftRedirect = base + "/mailbox/oauth/microsoft/callback"
 	}
-	if cfg.MicrosoftClientID != "" && cfg.MicrosoftClientSecret != "" {
+	microsoftCreds, err := business.LoadProviderOAuthCredentials(ctx, settingsCli, models.ProviderMicrosoft)
+	if err == nil {
 		registry[models.ProviderMicrosoft] = providers.NewMicrosoft(providers.MicrosoftConfig{
-			ClientID:     cfg.MicrosoftClientID,
-			ClientSecret: cfg.MicrosoftClientSecret,
+			ClientID:     microsoftCreds.ClientID,
+			ClientSecret: microsoftCreds.ClientSecret,
 			RedirectURI:  microsoftRedirect,
 			Tenant:       cfg.MicrosoftTenant,
 			AuthBaseURL:  cfg.MicrosoftAuthBaseURL,
 			GraphBaseURL: cfg.MicrosoftGraphBaseURL,
 		})
+	} else if !errors.Is(err, business.ErrCredentialNotFound) {
+		util.Log(ctx).WithError(err).Warn("mailbox: microsoft provider disabled; settings credential unavailable")
 	}
+	registry[models.ProviderImap] = providers.NewIMAP()
 	return registry
 }
 
