@@ -2,6 +2,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -21,7 +22,7 @@ const (
 	gmailDefaultAPIBase  = "https://gmail.googleapis.com/gmail/v1"
 )
 
-// Gmail is a read-only Gmail adapter.
+// Gmail is a Gmail adapter supporting read sync and permissioned drafts.
 type Gmail struct {
 	clientID     string
 	clientSecret string
@@ -63,17 +64,53 @@ func NewGmail(cfg GmailConfig) *Gmail {
 
 func (g *Gmail) Name() string { return "gmail" }
 
-func (g *Gmail) AuthURL(state, codeChallenge, loginHint string) string {
+func (g *Gmail) Capabilities() Capability { return CapabilityRead | CapabilityDraft }
+
+func (g *Gmail) ScopesFor(caps Capability) []string {
+	if caps&CapabilitySend != 0 {
+		return nil
+	}
+	if caps&CapabilityDraft != 0 {
+		return []string{ScopeGmailRead, ScopeGmailDraft}
+	}
+	if caps&CapabilityRead != 0 {
+		return []string{ScopeGmailRead}
+	}
+	return nil
+}
+
+func (g *Gmail) GrantSupports(granted []string, caps Capability) bool {
+	if caps&CapabilitySend != 0 {
+		return false
+	}
+	if caps&CapabilityDraft != 0 {
+		return HasScope(granted, ScopeGmailRead) && HasScope(granted, ScopeGmailDraft)
+	}
+	if caps&CapabilityRead != 0 {
+		return HasScope(granted, ScopeGmailRead) || HasScope(granted, ScopeGmailDraft)
+	}
+	return true
+}
+
+func (g *Gmail) AuthURL(state, codeChallenge, loginHint string, caps Capability) string {
+	scopes := g.ScopesFor(caps)
+	if len(scopes) == 0 {
+		scopes = g.ScopesFor(CapabilityRead)
+	}
 	values := url.Values{
 		"client_id":             {g.clientID},
 		"redirect_uri":          {g.redirectURI},
 		"response_type":         {"code"},
-		"scope":                 {ScopeGmail},
+		"scope":                 {strings.Join(scopes, " ")},
 		"state":                 {state},
 		"code_challenge":        {codeChallenge},
 		"code_challenge_method": {"S256"},
 		"access_type":           {"offline"},
 		"prompt":                {"consent"},
+	}
+	if caps&CapabilityDraft != 0 {
+		// Incremental consent: keep any already-granted read scope.
+		values.Set("include_granted_scopes", "true")
 	}
 	if loginHint != "" {
 		values.Set("login_hint", loginHint)
@@ -123,9 +160,9 @@ func (g *Gmail) Refresh(ctx context.Context, refreshToken string) (Tokens, error
 }
 
 func (g *Gmail) tokensFromResponse(resp gmailTokenResponse) Tokens {
-	scopes := strings.Fields(resp.Scope)
+	scopes := SplitScopes(resp.Scope)
 	if len(scopes) == 0 {
-		scopes = []string{ScopeGmail}
+		scopes = []string{ScopeGmailRead}
 	}
 	return Tokens{
 		AccessToken:  resp.AccessToken,
@@ -396,4 +433,131 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+type gmailDraftResponse struct {
+	ID      string `json:"id"`
+	Message struct {
+		ID       string `json:"id"`
+		ThreadID string `json:"threadId"`
+	} `json:"message"`
+}
+
+func (g *Gmail) replyHeaders(ctx context.Context, accessToken, providerMessageID string) (messageID, references string, err error) {
+	if strings.TrimSpace(providerMessageID) == "" {
+		return "", "", nil
+	}
+	endpoint := g.apiBase + "/users/me/messages/" + url.PathEscape(providerMessageID) +
+		"?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References"
+	var raw gmailMessage
+	if err := getJSON(ctx, g.httpClient, endpoint, accessToken, &raw); err != nil {
+		return "", "", err
+	}
+	for _, header := range raw.Payload.Headers {
+		switch strings.ToLower(header.Name) {
+		case "message-id":
+			messageID = strings.TrimSpace(header.Value)
+		case "references":
+			references = strings.TrimSpace(header.Value)
+		}
+	}
+	return messageID, references, nil
+}
+
+func (g *Gmail) draftMessage(
+	ctx context.Context,
+	accessToken, mailboxAddress string,
+	in DraftInput,
+) (map[string]any, error) {
+	inReplyTo, references := "", ""
+	threadID := ""
+	if in.InReplyTo != nil {
+		threadID = strings.TrimSpace(in.InReplyTo.ThreadID)
+		var err error
+		var originalMessageID string
+		originalMessageID, references, err = g.replyHeaders(ctx, accessToken, in.InReplyTo.ProviderMessageID)
+		if err != nil {
+			return nil, err
+		}
+		inReplyTo = originalMessageID
+		references = appendReference(references, originalMessageID)
+	}
+	raw, err := buildPlainTextRFC822(mailboxAddress, in, inReplyTo, references)
+	if err != nil {
+		return nil, err
+	}
+	message := map[string]any{"raw": base64.RawURLEncoding.EncodeToString([]byte(raw))}
+	if threadID != "" {
+		message["threadId"] = threadID
+	}
+	return message, nil
+}
+
+func (g *Gmail) CreateDraft(ctx context.Context, accessToken, mailboxAddress string, in DraftInput) (DraftResult, error) {
+	message, err := g.draftMessage(ctx, accessToken, mailboxAddress, in)
+	if err != nil {
+		return DraftResult{}, err
+	}
+	body, err := json.Marshal(map[string]any{"message": message})
+	if err != nil {
+		return DraftResult{}, err
+	}
+	raw, err := doRequest(ctx, g.httpClient, http.MethodPost, g.apiBase+"/users/me/drafts", map[string]string{
+		"Authorization": "Bearer " + accessToken,
+		"Accept":        "application/json",
+		"Content-Type":  "application/json",
+	}, bytes.NewReader(body))
+	if err != nil {
+		return DraftResult{}, err
+	}
+	var resp gmailDraftResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return DraftResult{}, fmt.Errorf("decode gmail draft: %w", err)
+	}
+	if resp.ID == "" {
+		return DraftResult{}, fmt.Errorf("gmail draft id missing")
+	}
+	return DraftResult{ProviderDraftID: resp.ID, ProviderMessageID: resp.Message.ID, ThreadID: resp.Message.ThreadID}, nil
+}
+
+func (g *Gmail) UpdateDraft(ctx context.Context, accessToken, mailboxAddress, providerDraftID string, in DraftInput) (DraftResult, error) {
+	if strings.TrimSpace(providerDraftID) == "" {
+		return DraftResult{}, fmt.Errorf("draft id is required")
+	}
+	message, err := g.draftMessage(ctx, accessToken, mailboxAddress, in)
+	if err != nil {
+		return DraftResult{}, err
+	}
+	body, err := json.Marshal(map[string]any{"message": message})
+	if err != nil {
+		return DraftResult{}, err
+	}
+	endpoint := g.apiBase + "/users/me/drafts/" + url.PathEscape(providerDraftID)
+	raw, err := doRequest(ctx, g.httpClient, http.MethodPut, endpoint, map[string]string{
+		"Authorization": "Bearer " + accessToken,
+		"Accept":        "application/json",
+		"Content-Type":  "application/json",
+	}, bytes.NewReader(body))
+	if err != nil {
+		return DraftResult{}, err
+	}
+	var resp gmailDraftResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return DraftResult{}, fmt.Errorf("decode gmail draft: %w", err)
+	}
+	if resp.ID == "" {
+		resp.ID = providerDraftID
+	}
+	return DraftResult{ProviderDraftID: resp.ID, ProviderMessageID: resp.Message.ID, ThreadID: resp.Message.ThreadID}, nil
+}
+
+func (g *Gmail) DeleteDraft(ctx context.Context, accessToken, providerDraftID string) error {
+	if strings.TrimSpace(providerDraftID) == "" {
+		return fmt.Errorf("draft id is required")
+	}
+	endpoint := g.apiBase + "/users/me/drafts/" + url.PathEscape(providerDraftID)
+	_, err := doRequest(ctx, g.httpClient, http.MethodDelete, endpoint, map[string]string{
+		"Authorization": "Bearer " + accessToken,
+	}, nil)
+	return err
 }

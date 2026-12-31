@@ -141,6 +141,56 @@ func (c *Client) GetMessage(ctx context.Context, messageID string, includeBody b
 	return c.api.GetMessage(ctx, &mailboxv1.GetMessageRequest{MessageId: messageID, IncludeBody: includeBody})
 }
 
+// CreateDraft creates a provider-side draft or reply draft. The consumer must
+// hold mailbox.drafts.write for the connection; the service never sends drafts.
+func (c *Client) CreateDraft(
+	ctx context.Context,
+	connectionID string,
+	to, cc, bcc []string,
+	subject, bodyText, inReplyToMessageID string,
+	replyAll bool,
+	idempotencyKey string,
+) (*mailboxv1.CreateDraftResponse, error) {
+	return c.api.CreateDraft(ctx, &mailboxv1.CreateDraftRequest{
+		ProfileId:          c.cfg.ProfileID,
+		ConnectionId:       connectionID,
+		ToAddresses:        to,
+		CcAddresses:        cc,
+		BccAddresses:       bcc,
+		Subject:            subject,
+		BodyText:           bodyText,
+		InReplyToMessageId: inReplyToMessageID,
+		ReplyAll:           replyAll,
+		IdempotencyKey:     idempotencyKey,
+	})
+}
+
+func (c *Client) UpdateDraft(
+	ctx context.Context,
+	draftID string,
+	to, cc, bcc []string,
+	subject, bodyText string,
+) (*mailboxv1.UpdateDraftResponse, error) {
+	return c.api.UpdateDraft(ctx, &mailboxv1.UpdateDraftRequest{
+		DraftId:      draftID,
+		ToAddresses:  to,
+		CcAddresses:  cc,
+		BccAddresses: bcc,
+		Subject:      subject,
+		BodyText:     bodyText,
+	})
+}
+
+func (c *Client) DeleteDraft(ctx context.Context, draftID string) (*mailboxv1.DeleteDraftResponse, error) {
+	return c.api.DeleteDraft(ctx, &mailboxv1.DeleteDraftRequest{DraftId: draftID})
+}
+
+func (c *Client) ListDrafts(ctx context.Context, connectionID string, limit int32) (*mailboxv1.ListDraftsResponse, error) {
+	return c.api.ListDrafts(ctx, &mailboxv1.ListDraftsRequest{
+		ProfileId: c.cfg.ProfileID, ConnectionId: connectionID, Limit: limit,
+	})
+}
+
 func (c *Client) ExportProfileData(ctx context.Context) (*mailboxv1.ExportProfileDataResponse, error) {
 	return c.api.ExportProfileData(ctx, &mailboxv1.ExportProfileDataRequest{ProfileId: c.cfg.ProfileID})
 }

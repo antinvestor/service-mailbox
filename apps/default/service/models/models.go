@@ -115,6 +115,27 @@ type Message struct {
 
 func (Message) TableName() string { return "mailbox_messages" }
 
+// Draft is a provider-side draft or reply draft created by a consumer. The
+// service never sends drafts; body_cipher holds the user-visible text for
+// listing and editing until the draft is deleted.
+type Draft struct {
+	data.BaseModel
+	ConnectionID       string `gorm:"type:varchar(50);not null;index"`
+	ProfileID          string `gorm:"type:varchar(80);not null;index"`
+	ProviderDraftID    string `gorm:"type:varchar(320);not null"`
+	ProviderMessageID  string `gorm:"type:varchar(320);not null;default:''"`
+	ThreadID           string `gorm:"type:varchar(320);not null;default:''"`
+	InReplyToMessageID string `gorm:"type:varchar(50);not null;default:''"`
+	ToAddresses        string `gorm:"type:jsonb;not null;default:'[]'"`
+	CcAddresses        string `gorm:"type:jsonb;not null;default:'[]'"`
+	BccAddresses       string `gorm:"type:jsonb;not null;default:'[]'"`
+	Subject            string `gorm:"type:text;not null;default:''"`
+	BodyCipher         string `gorm:"type:text;not null;default:''"`
+	IdempotencyKey     string `gorm:"type:varchar(200);not null;default:''"`
+}
+
+func (Draft) TableName() string { return "mailbox_drafts" }
+
 // Event is an ordered, idempotent record on a connection stream. Sequence is
 // assigned by the datastore and is monotonic for consumer cursors.
 type Event struct {
@@ -150,5 +171,5 @@ func NewBase(id, actor, tenantID, partitionID, accessID string, now time.Time) d
 
 // All is the AutoMigrate list. Partial unique indexes live in SQL only.
 func All() []any {
-	return []any{&Connection{}, &Grant{}, &OAuthState{}, &Message{}, &Event{}}
+	return []any{&Connection{}, &Grant{}, &OAuthState{}, &Message{}, &Draft{}, &Event{}}
 }

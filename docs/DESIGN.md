@@ -21,11 +21,13 @@ Humans (non-service-account tokens) can manage connections and read their own pr
 - State is stored as SHA-256, expires after `MAILBOX_OAUTH_STATE_TTL`, and is consumed by a conditional update so a replay fails.
 - Access/refresh tokens, PKCE verifiers and cached message bodies are encrypted with AES-GCM via `MAILBOX_ENCRYPTION_KEY`; tokens are never returned by any API or placed in redirects.
 - `return_url` validation prevents open redirects (HTTPS or loopback; optional host allowlist).
-- Provider scopes are read-only: Gmail `gmail.readonly`; Microsoft `offline_access User.Read Mail.Read`.
+- Default provider scopes are read-only: Gmail `gmail.readonly`; Microsoft `offline_access User.Read Mail.Read`. A draft grant explicitly requests Gmail `gmail.compose` or Microsoft `offline_access User.Read Mail.ReadWrite` (never `Mail.Send`). Gmail has no draft-only write scope; the service still exposes no send RPC and never calls a send endpoint.
+- The provider contract is provider-neutral: `Provider` plus optional `DraftClient`; `Gmail` and `Microsoft` are first-party adapters, and the core/API/datastore never branch on provider name for drafts (arbitrary provider names are covered by tests). Adding Fastmail/iCloud/Yahoo/Zoho/self-hosted IMAP/JMAP requires only a new adapter implementation and registry/config entry; the forwarding provider stays inbound-only.
 
 ## Sync and body cache
 
 - Sync fetches metadata lists only. Message bodies are fetched lazily when a granted consumer calls `GetMessage(include_body=true)`; the body is encrypted into `body_cipher` with `body_expires_at` (default 24h) and never copied in bulk.
+- Drafts are stored in `mailbox_drafts` with encrypted `body_cipher` and provider draft/message/thread IDs. `CreateDraft` creates a real provider draft (or reply draft with thread/reply headers); `UpdateDraft`/`DeleteDraft` update the provider copy; no send endpoint or capability is exposed in this slice. Idempotency keys prevent duplicate drafts on retry. Provider failures do not create local rows.
 - Initial sync uses the connection's backfill window (default 90 days, capped by config). Incremental sync re-reads a small overlap before `last_sync_at`; message upsert dedupe by `(connection_id, provider_message_id)` and semantic JSON comparison prevent repeat events.
 - Gmail trash label and Microsoft deleted/draft filters are respected: moves to trash become `message.deleted`; drafts are not listed.
 - Provider metadata is minimal: headers/recipients/subject/snippet/labels/timestamp/attachment count. Attachments are not downloaded in v1.
@@ -44,10 +46,17 @@ Humans (non-service-account tokens) can manage connections and read their own pr
 - Table-qualified updates are used for map updates; update results are checked so a missing row returns `not found`.
 - Process-local work (OAuth callback, sync, event publishing, profile erase) runs under the allow-listed system principal `service-mailbox` so callbacks have no user claims; application-layer profile/grant checks still govern API access.
 
+## Draft capability and provider extensibility
+
+`providers.Provider` is read-only sync; `providers.DraftClient` adds create/update/delete draft; `providers.Capability` lets `StartConnection` request only the scopes a consumer needs. `Gmail` implements drafts with `users.drafts` and RFC 822 reply headers (`In-Reply-To`/`References`), using `gmail.compose`; `Microsoft` uses Graph `createReply`/messages drafts with `Mail.ReadWrite`. The `Sender` interface is reserved for a later explicitly consented send slice and no adapter implements it.
+
+The engine resolves providers from its registry by name (`Engine.Providers`) and accepts any OAuth-based provider through the same consent/PKCE flow; only the forwarding provider is special-cased (direct alias creation, inbound only). A generic IMAP/SMTP or JMAP adapter can be added later for non-Google/Microsoft mailboxes without changing the proto except for its provider enum value, the engine, models or tests architecture.
+
 ## Deliberate v1 limits (next slices)
 
 - Provider pushes currently act as sync triggers; Gmail Pub/Sub and Microsoft Graph subscription lifecycle/delta cursors and OIDC/webhook signature verification are not fully implemented beyond the shared-secret URL. Until then, schedule `RunSync`.
 - Forwarding ingestion expects an internal forwarding bridge (service permission `forwarding_ingest`); this repo does not run an SMTP server or inbound mail gateway.
 - No send/reply API by design. Future sending would be a separately consented capability with user review.
 - Access audit log tables/UI are not yet exposed; lifecycle and message events are the current audit basis. Deletion/export covers all mailbox rows owned by this service.
-- Deployment manifests (datastore, HelmRelease, HTTPRoute, Hydra client, Trustage sync schedule) and Stawi CV consumer UI/worker land in follow-up PRs; this repo currently provides the service, contract, SDK, tests and docs.
+- Deployment manifests (datastore, HelmRelease, HTTPRoute, Hydra client, sync CronJob) are in `stawi.org/deployment.manifests`; Stawi CV consumer UI/worker and additional mailbox provider adapters land in follow-up PRs.
+- Send is deliberately absent. Adding it requires an explicit `mailbox.messages.send` scope, separate user consent, attachment handling, audit/rate limits and an explicit user-approved action; it must never be an automatic reply.

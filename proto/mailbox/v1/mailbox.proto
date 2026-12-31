@@ -103,6 +103,78 @@ message MailboxMessage {
   bool deleted = 17;
 }
 
+// MailboxDraft is a provider-side draft created or updated by a consumer on a
+// connected mailbox. Drafts are never sent by this service; the user reviews
+// and sends them in their mail client or through a separately consented send
+// capability added later.
+message MailboxDraft {
+  string id = 1;
+  string connection_id = 2;
+  string profile_id = 3;
+  string provider_draft_id = 4;
+  string provider_message_id = 5;
+  string thread_id = 6;
+  repeated string to_addresses = 7;
+  repeated string cc_addresses = 8;
+  repeated string bcc_addresses = 9;
+  string subject = 10;
+  string body_text = 11;
+  string in_reply_to_message_id = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+// CreateDraft creates a new draft or a reply draft when in_reply_to_message_id
+// names a stored message on the same connection. Recipients/subject default
+// from the original message for replies (with reply_all expanding recipients)
+// when left empty.
+message CreateDraftRequest {
+  string profile_id = 1;
+  string connection_id = 2;
+  repeated string to_addresses = 3;
+  repeated string cc_addresses = 4;
+  repeated string bcc_addresses = 5;
+  string subject = 6;
+  string body_text = 7;
+  string in_reply_to_message_id = 8;
+  bool reply_all = 9;
+  string idempotency_key = 10;
+}
+
+message CreateDraftResponse {
+  MailboxDraft draft = 1;
+  bool duplicate = 2;
+}
+
+message UpdateDraftRequest {
+  string draft_id = 1;
+  repeated string to_addresses = 2;
+  repeated string cc_addresses = 3;
+  repeated string bcc_addresses = 4;
+  string subject = 5;
+  string body_text = 6;
+}
+
+message UpdateDraftResponse {
+  MailboxDraft draft = 1;
+}
+
+message DeleteDraftRequest {
+  string draft_id = 1;
+}
+
+message DeleteDraftResponse {}
+
+message ListDraftsRequest {
+  string profile_id = 1;
+  string connection_id = 2;
+  int32 limit = 3;
+}
+
+message ListDraftsResponse {
+  repeated MailboxDraft drafts = 1;
+}
+
 // MailboxEvent is one ordered, idempotent event on a connection's stream.
 message MailboxEvent {
   string id = 1;
@@ -126,7 +198,8 @@ message StartConnectionRequest {
   string consumer = 3;
   string purpose = 4;
   // Supported scopes: mailbox.connections.read, mailbox.messages.read,
-  // mailbox.events.consume. Empty means all three.
+  // mailbox.events.consume, mailbox.drafts.write. Empty means the three
+  // read-only scopes; a consumer must explicitly request drafts write.
   repeated string scopes = 5;
   int32 backfill_window_days = 6;
   string login_hint = 7;
@@ -277,6 +350,7 @@ message ExportProfileDataResponse {
   repeated MailboxGrant grants = 3;
   repeated MailboxMessage messages = 4;
   repeated MailboxEvent events = 5;
+  repeated MailboxDraft drafts = 6;
 }
 
 message DeleteProfileDataRequest {
@@ -288,6 +362,7 @@ message DeleteProfileDataResponse {
   int32 grants = 2;
   int32 messages = 3;
   int32 events = 4;
+  int32 drafts = 5;
 }
 
 // MailboxService is the single API for mailbox owners and consumer services.
@@ -300,6 +375,7 @@ service MailboxService {
       "message_stream_consume",
       "consumer_grant_manage",
       "forwarding_ingest",
+      "draft_manage",
       "profile_data_manage",
       "sync_run"
     ]
@@ -311,6 +387,7 @@ service MailboxService {
           "message_view",
           "message_stream_consume",
           "consumer_grant_manage",
+          "draft_manage",
           "profile_data_manage"
         ]
       },
@@ -322,6 +399,7 @@ service MailboxService {
           "message_stream_consume",
           "consumer_grant_manage",
           "forwarding_ingest",
+          "draft_manage",
           "profile_data_manage",
           "sync_run"
         ]
@@ -378,6 +456,18 @@ service MailboxService {
   }
   rpc IngestForwardingMessage(IngestForwardingMessageRequest) returns (IngestForwardingMessageResponse) {
     option (common.v1.method_permissions) = {permissions: ["forwarding_ingest"]};
+  }
+  rpc CreateDraft(CreateDraftRequest) returns (CreateDraftResponse) {
+    option (common.v1.method_permissions) = {permissions: ["draft_manage"]};
+  }
+  rpc UpdateDraft(UpdateDraftRequest) returns (UpdateDraftResponse) {
+    option (common.v1.method_permissions) = {permissions: ["draft_manage"]};
+  }
+  rpc DeleteDraft(DeleteDraftRequest) returns (DeleteDraftResponse) {
+    option (common.v1.method_permissions) = {permissions: ["draft_manage"]};
+  }
+  rpc ListDrafts(ListDraftsRequest) returns (ListDraftsResponse) {
+    option (common.v1.method_permissions) = {permissions: ["draft_manage"]};
   }
   rpc ExportProfileData(ExportProfileDataRequest) returns (ExportProfileDataResponse) {
     option (common.v1.method_permissions) = {permissions: ["profile_data_manage"]};

@@ -329,6 +329,91 @@ func (s *Store) RevokeGrant(ctx context.Context, id string, now time.Time) (*mod
 	return row, nil
 }
 
+// ---- Drafts ----
+
+func (s *Store) CreateDraft(ctx context.Context, draft *models.Draft) error {
+	if err := s.write(ctx).Create(draft).Error; err != nil {
+		if isDup(err) {
+			return ErrDuplicate
+		}
+		return fmt.Errorf("create draft: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) Draft(ctx context.Context, id string) (*models.Draft, error) {
+	row := &models.Draft{}
+	if err := s.read(ctx).Where("id = ?", id).First(row).Error; err != nil {
+		return nil, miss(err)
+	}
+	return row, nil
+}
+
+func (s *Store) DraftByIdempotencyKey(ctx context.Context, profileID, key string) (*models.Draft, error) {
+	if strings.TrimSpace(key) == "" {
+		return nil, ErrNotFound
+	}
+	row := &models.Draft{}
+	if err := s.read(ctx).Where("profile_id = ? AND idempotency_key = ?", profileID, key).First(row).Error; err != nil {
+		return nil, miss(err)
+	}
+	return row, nil
+}
+
+func (s *Store) UpdateDraft(ctx context.Context, id string, now time.Time, fields map[string]any) error {
+	if fields == nil {
+		fields = map[string]any{}
+	}
+	fields["modified_at"] = now
+	fields["version"] = gorm.Expr("version + 1")
+	res := s.write(ctx).Table("mailbox_drafts").Where("id = ?", id).Updates(fields)
+	if res.Error != nil {
+		return fmt.Errorf("update draft: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteDraft(ctx context.Context, id string, now time.Time) error {
+	res := s.write(ctx).Exec(
+		`UPDATE mailbox_drafts SET deleted_at = ?, modified_at = ?, version = version + 1
+		 WHERE id = ? AND deleted_at IS NULL`, now, now, id,
+	)
+	if res.Error != nil {
+		return fmt.Errorf("delete draft: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DraftsByConnections(ctx context.Context, connectionIDs []string, limit int) ([]models.Draft, error) {
+	if len(connectionIDs) == 0 {
+		return []models.Draft{}, nil
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows := make([]models.Draft, 0, limit)
+	err := s.read(ctx).
+		Where("connection_id IN ?", connectionIDs).
+		Order("created_at DESC, id DESC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+func (s *Store) AllDraftsByProfile(ctx context.Context, profileID string, limit int) ([]models.Draft, error) {
+	if limit <= 0 || limit > 10000 {
+		limit = 10000
+	}
+	rows := make([]models.Draft, 0, limit)
+	err := s.read(ctx).Where("profile_id = ?", profileID).
+		Order("created_at DESC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
 // ---- Events ----
 
 func (s *Store) AddEvent(ctx context.Context, ev *models.Event) (bool, *models.Event, error) {
@@ -678,6 +763,7 @@ type DeleteCounts struct {
 	Connections int32
 	Grants      int32
 	Messages    int32
+	Drafts      int32
 	Events      int32
 }
 
@@ -699,6 +785,11 @@ func (s *Store) DeleteProfileData(ctx context.Context, profileID string) (Delete
 			return msgRes.Error
 		}
 		counts.Messages = int32(msgRes.RowsAffected)
+		draftRes := tx.Unscoped().Where("profile_id = ?", profileID).Delete(&models.Draft{})
+		if draftRes.Error != nil {
+			return draftRes.Error
+		}
+		counts.Drafts = int32(draftRes.RowsAffected)
 		if len(connIDs) > 0 {
 			grantRes := tx.Unscoped().Where("connection_id IN ?", connIDs).Delete(&models.Grant{})
 			if grantRes.Error != nil {

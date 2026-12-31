@@ -43,6 +43,7 @@ type ExportResult struct {
 	Connections []models.Connection
 	Grants      []models.Grant
 	Messages    []models.Message
+	Drafts      []models.Draft
 	Events      []models.Event
 }
 
@@ -428,11 +429,21 @@ func (e *Engine) ExportProfileData(ctx context.Context, actor Actor, profileID s
 		messages[i].BodyCipher = ""
 		messages[i].BodyExpiresAt = nil
 	}
+	drafts, err := e.Store.AllDraftsByProfile(sys, target, 10000)
+	if err != nil {
+		return nil, err
+	}
+	for i := range drafts {
+		drafts[i].BodyCipher = ""
+	}
 	events, err := e.Store.AllEventsByProfile(sys, target, 10000)
 	if err != nil {
 		return nil, err
 	}
-	return &ExportResult{ProfileID: target, Connections: connections, Grants: grants, Messages: messages, Events: events}, nil
+	return &ExportResult{
+		ProfileID: target, Connections: connections, Grants: grants,
+		Messages: messages, Drafts: drafts, Events: events,
+	}, nil
 }
 
 func (e *Engine) DeleteProfileData(ctx context.Context, actor Actor, profileID string) (repository.DeleteCounts, error) {

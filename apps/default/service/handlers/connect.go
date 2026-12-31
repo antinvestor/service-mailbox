@@ -245,6 +245,28 @@ func messageToProto(row *models.Message, body string) *mailboxv1.MailboxMessage 
 	}
 }
 
+func draftToProto(row *models.Draft, body string) *mailboxv1.MailboxDraft {
+	if row == nil {
+		return nil
+	}
+	return &mailboxv1.MailboxDraft{
+		Id:                 row.ID,
+		ConnectionId:       row.ConnectionID,
+		ProfileId:          row.ProfileID,
+		ProviderDraftId:    row.ProviderDraftID,
+		ProviderMessageId:  row.ProviderMessageID,
+		ThreadId:           row.ThreadID,
+		ToAddresses:        decodeStringList(row.ToAddresses),
+		CcAddresses:        decodeStringList(row.CcAddresses),
+		BccAddresses:       decodeStringList(row.BccAddresses),
+		Subject:            row.Subject,
+		BodyText:           body,
+		InReplyToMessageId: row.InReplyToMessageID,
+		CreatedAt:          protoTS(row.CreatedAt),
+		UpdatedAt:          protoTS(row.ModifiedAt),
+	}
+}
+
 func eventToProto(row *models.Event) *mailboxv1.MailboxEvent {
 	if row == nil {
 		return nil
@@ -477,6 +499,78 @@ func (s *Server) IngestForwardingMessage(ctx context.Context, req *mailboxv1.Ing
 	return &mailboxv1.IngestForwardingMessageResponse{Message: messageToProto(row, ""), Duplicate: duplicate}, nil
 }
 
+func (s *Server) CreateDraft(ctx context.Context, req *mailboxv1.CreateDraftRequest) (*mailboxv1.CreateDraftResponse, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	view, duplicate, err := s.Engine.CreateDraft(ctx, actor, business.CreateDraftInput{
+		ProfileID:          req.GetProfileId(),
+		ConnectionID:       req.GetConnectionId(),
+		ToAddresses:        req.GetToAddresses(),
+		CcAddresses:        req.GetCcAddresses(),
+		BccAddresses:       req.GetBccAddresses(),
+		Subject:            req.GetSubject(),
+		BodyText:           req.GetBodyText(),
+		InReplyToMessageID: req.GetInReplyToMessageId(),
+		ReplyAll:           req.GetReplyAll(),
+		IdempotencyKey:     req.GetIdempotencyKey(),
+	})
+	if err != nil {
+		return nil, rpcErr(ctx, err)
+	}
+	return &mailboxv1.CreateDraftResponse{
+		Draft:     draftToProto(&view.Draft, view.BodyText),
+		Duplicate: duplicate,
+	}, nil
+}
+
+func (s *Server) UpdateDraft(ctx context.Context, req *mailboxv1.UpdateDraftRequest) (*mailboxv1.UpdateDraftResponse, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	view, err := s.Engine.UpdateDraft(ctx, actor, business.UpdateDraftInput{
+		DraftID:      req.GetDraftId(),
+		ToAddresses:  req.GetToAddresses(),
+		CcAddresses:  req.GetCcAddresses(),
+		BccAddresses: req.GetBccAddresses(),
+		Subject:      req.GetSubject(),
+		BodyText:     req.GetBodyText(),
+	})
+	if err != nil {
+		return nil, rpcErr(ctx, err)
+	}
+	return &mailboxv1.UpdateDraftResponse{Draft: draftToProto(&view.Draft, view.BodyText)}, nil
+}
+
+func (s *Server) DeleteDraft(ctx context.Context, req *mailboxv1.DeleteDraftRequest) (*mailboxv1.DeleteDraftResponse, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Engine.DeleteDraft(ctx, actor, req.GetDraftId()); err != nil {
+		return nil, rpcErr(ctx, err)
+	}
+	return &mailboxv1.DeleteDraftResponse{}, nil
+}
+
+func (s *Server) ListDrafts(ctx context.Context, req *mailboxv1.ListDraftsRequest) (*mailboxv1.ListDraftsResponse, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	views, err := s.Engine.ListDrafts(ctx, actor, req.GetProfileId(), req.GetConnectionId(), int(req.GetLimit()))
+	if err != nil {
+		return nil, rpcErr(ctx, err)
+	}
+	resp := &mailboxv1.ListDraftsResponse{Drafts: make([]*mailboxv1.MailboxDraft, 0, len(views))}
+	for i := range views {
+		resp.Drafts = append(resp.Drafts, draftToProto(&views[i].Draft, views[i].BodyText))
+	}
+	return resp, nil
+}
+
 func (s *Server) ExportProfileData(ctx context.Context, req *mailboxv1.ExportProfileDataRequest) (*mailboxv1.ExportProfileDataResponse, error) {
 	actor, err := actorFromContext(ctx)
 	if err != nil {
@@ -491,6 +585,7 @@ func (s *Server) ExportProfileData(ctx context.Context, req *mailboxv1.ExportPro
 		Connections: make([]*mailboxv1.MailboxConnection, 0, len(export.Connections)),
 		Grants:      make([]*mailboxv1.MailboxGrant, 0, len(export.Grants)),
 		Messages:    make([]*mailboxv1.MailboxMessage, 0, len(export.Messages)),
+		Drafts:      make([]*mailboxv1.MailboxDraft, 0, len(export.Drafts)),
 		Events:      make([]*mailboxv1.MailboxEvent, 0, len(export.Events)),
 	}
 	for i := range export.Connections {
@@ -501,6 +596,9 @@ func (s *Server) ExportProfileData(ctx context.Context, req *mailboxv1.ExportPro
 	}
 	for i := range export.Messages {
 		resp.Messages = append(resp.Messages, messageToProto(&export.Messages[i], ""))
+	}
+	for i := range export.Drafts {
+		resp.Drafts = append(resp.Drafts, draftToProto(&export.Drafts[i], ""))
 	}
 	for i := range export.Events {
 		resp.Events = append(resp.Events, eventToProto(&export.Events[i]))
@@ -521,6 +619,7 @@ func (s *Server) DeleteProfileData(ctx context.Context, req *mailboxv1.DeletePro
 		Connections: counts.Connections,
 		Grants:      counts.Grants,
 		Messages:    counts.Messages,
+		Drafts:      counts.Drafts,
 		Events:      counts.Events,
 	}, nil
 }
