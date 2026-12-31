@@ -48,6 +48,7 @@ type Config struct {
 	SyncMaxMessages     int
 	SyncBatchLimit      int
 	AllowedReturnHosts  []string
+	AllowedImapHosts    []string
 }
 
 // Engine contains all mailbox business rules. It knows no consumer domain.
@@ -334,6 +335,8 @@ func (e *Engine) StartConnection(ctx context.Context, actor Actor, in StartConne
 	}
 
 	switch providerName {
+	case models.ProviderImap:
+		return nil, fmt.Errorf("%w: use ConnectImap to connect an IMAP/SMTP mailbox", ErrInvalid)
 	case models.ProviderForwarding:
 		if hasScopeValue(scopes, ScopeDraftsWrite) {
 			return nil, fmt.Errorf("%w: provider does not support drafts", ErrInvalid)
@@ -427,6 +430,435 @@ func (e *Engine) StartConnection(ctx context.Context, actor Actor, in StartConne
 			State:            state,
 			ExpiresAt:        expires,
 		}, nil
+	}
+}
+
+// ConnectImapInput carries app-specific IMAP/SMTP credentials. Password fields
+// are write-only and are never returned or logged.
+type ConnectImapInput struct {
+	ProfileID          string
+	Consumer           string
+	Purpose            string
+	Scopes             []string
+	BackfillWindowDays int
+	IMAPHost           string
+	IMAPPort           int
+	IMAPTLSMode        string
+	Username           string
+	Password           string
+	EmailAddress       string
+	SMTPHost           string
+	SMTPPort           int
+	SMTPTLSMode        string
+	SMTPUsername       string
+	SMTPPassword       string
+}
+
+type UpdateImapCredentialsInput struct {
+	ConnectionID string
+	IMAPHost     string
+	IMAPPort     int
+	IMAPTLSMode  string
+	Username     string
+	Password     string
+	EmailAddress string
+	SMTPHost     string
+	SMTPPort     int
+	SMTPTLSMode  string
+	SMTPUsername string
+	SMTPPassword string
+}
+
+func hostAllowed(host string, allowlist []string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	if len(allowlist) == 0 {
+		return true
+	}
+	for _, raw := range allowlist {
+		entry := strings.ToLower(strings.TrimSpace(raw))
+		if entry == "" {
+			continue
+		}
+		if strings.HasPrefix(entry, "*.") {
+			suffix := entry[1:]
+			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+				return true
+			}
+			continue
+		}
+		if host == entry {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) checkImapHosts(creds *providers.ImapCredentials) error {
+	if !hostAllowed(creds.IMAPHost, e.Config.AllowedImapHosts) {
+		return fmt.Errorf("%w: imap_host is not allowed", ErrInvalid)
+	}
+	if creds.SMTPHost != "" && !hostAllowed(creds.SMTPHost, e.Config.AllowedImapHosts) {
+		return fmt.Errorf("%w: smtp_host is not allowed", ErrInvalid)
+	}
+	return nil
+}
+
+func imapProviderScopes(prov providers.Provider, caps providers.Capability) ([]string, error) {
+	scopes := prov.ScopesFor(caps)
+	if len(scopes) == 0 {
+		return nil, fmt.Errorf("%w: provider does not support requested capabilities", ErrInvalid)
+	}
+	return scopes, nil
+}
+
+func (e *Engine) resolveImapProvider(scopes []string) (providers.Provider, string, error) {
+	prov, ok := e.provider(models.ProviderImap)
+	if !ok {
+		return nil, "", fmt.Errorf("%w: provider imap is not configured", ErrInvalid)
+	}
+	caps := providerCapabilitiesForScopes(scopes)
+	if caps&providers.CapabilityDraft != 0 && prov.Capabilities()&providers.CapabilityDraft == 0 {
+		return nil, "", fmt.Errorf("%w: provider does not support drafts", ErrInvalid)
+	}
+	providerScopes, err := imapProviderScopes(prov, caps)
+	if err != nil {
+		return nil, "", err
+	}
+	providerScopesJSON, err := json.Marshal(providerScopes)
+	if err != nil {
+		return nil, "", err
+	}
+	return prov, string(providerScopesJSON), nil
+}
+
+func (e *Engine) verifyImapCredentials(
+	ctx context.Context,
+	prov providers.Provider,
+	creds *providers.ImapCredentials,
+) (string, []byte, error) {
+	if err := creds.Validate(); err != nil {
+		return "", nil, fmt.Errorf("%w: %s", ErrInvalid, err.Error())
+	}
+	if err := e.checkImapHosts(creds); err != nil {
+		return "", nil, err
+	}
+	raw, err := json.Marshal(creds)
+	if err != nil {
+		return "", nil, err
+	}
+	address, err := prov.Profile(ctx, string(raw))
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("provider", models.ProviderImap).Warn("mailbox imap credential check failed")
+		return "", nil, fmt.Errorf("%w: imap credential verification failed", ErrProvider)
+	}
+	address = strings.ToLower(strings.TrimSpace(address))
+	if address == "" {
+		return "", nil, fmt.Errorf("%w: provider returned no address", ErrProvider)
+	}
+	creds.EmailAddress = address
+	raw, err = json.Marshal(creds)
+	if err != nil {
+		return "", nil, err
+	}
+	return address, raw, nil
+}
+
+func (e *Engine) upsertImapConnection(
+	sys context.Context,
+	actor Actor,
+	profileID, address, providerScopesJSON, accessCipher string,
+	backfill int,
+	now time.Time,
+) (*models.Connection, bool, error) {
+	conn, findErr := e.Store.FindActiveConnectionByAddress(sys, profileID, models.ProviderImap, address)
+	if findErr != nil && !errors.Is(findErr, repository.ErrNotFound) {
+		return nil, false, findErr
+	}
+	if errors.Is(findErr, repository.ErrNotFound) {
+		actorName := actor.Subject
+		if actorName == "" {
+			actorName = profileID
+		}
+		conn = &models.Connection{
+			BaseModel:          models.NewBase(repository.NewID(), actorName, actor.TenantID, actor.PartitionID, actor.AccessID, now),
+			ProfileID:          profileID,
+			Provider:           models.ProviderImap,
+			Address:            address,
+			Status:             models.StatusActive,
+			ProviderScopes:     providerScopesJSON,
+			BackfillWindowDays: backfill,
+			AccessTokenCipher:  accessCipher,
+			VerifiedAt:         &now,
+		}
+		if createErr := e.Store.CreateConnection(sys, conn); createErr != nil {
+			if errors.Is(createErr, repository.ErrDuplicate) {
+				return nil, false, fmt.Errorf("%w: connection already exists", ErrConflict)
+			}
+			return nil, false, createErr
+		}
+		return conn, true, nil
+	}
+	emitConnected := conn.Status != models.StatusActive
+	fields := map[string]any{
+		"access_token_cipher":  accessCipher,
+		"refresh_token_cipher": "",
+		"token_expires_at":     nil,
+		"provider_scopes":      providerScopesJSON,
+		"status":               models.StatusActive,
+		"last_error_code":      "",
+		"verified_at":          now,
+		"backfill_window_days": backfill,
+	}
+	if updateErr := e.Store.UpdateConnection(sys, conn.ID, now, fields); updateErr != nil {
+		return nil, false, updateErr
+	}
+	conn.AccessTokenCipher = accessCipher
+	conn.RefreshTokenCipher = ""
+	conn.TokenExpiresAt = nil
+	conn.ProviderScopes = providerScopesJSON
+	conn.Status = models.StatusActive
+	conn.LastErrorCode = ""
+	conn.VerifiedAt = &now
+	conn.BackfillWindowDays = backfill
+	conn.ModifiedAt = now
+	return conn, emitConnected, nil
+}
+
+// ConnectImap validates and verifies an app-password IMAP/SMTP mailbox, stores
+// the credentials encrypted as one write-only blob, and creates/updates the
+// consumer grant. Reconnecting the same address reuses the connection.
+func (e *Engine) ConnectImap(ctx context.Context, actor Actor, in ConnectImapInput) (*models.Connection, *models.Grant, error) {
+	profileID, err := e.resolveProfile(actor, in.ProfileID)
+	if err != nil {
+		return nil, nil, err
+	}
+	consumer := strings.TrimSpace(in.Consumer)
+	if !consumerPattern.MatchString(consumer) {
+		return nil, nil, fmt.Errorf("%w: consumer must be a short lowercase service name", ErrInvalid)
+	}
+	if strings.TrimSpace(in.Purpose) == "" {
+		return nil, nil, fmt.Errorf("%w: purpose is required", ErrInvalid)
+	}
+	scopes, scopesJSON, err := normalizeScopes(in.Scopes)
+	if err != nil {
+		return nil, nil, err
+	}
+	backfill := in.BackfillWindowDays
+	if backfill == 0 {
+		backfill = e.defaultBackfill()
+	}
+	if backfill < 1 || backfill > e.maxBackfill() {
+		return nil, nil, fmt.Errorf("%w: backfill_window_days must be between 1 and %d", ErrInvalid, e.maxBackfill())
+	}
+	prov, providerScopesJSON, err := e.resolveImapProvider(scopes)
+	if err != nil {
+		return nil, nil, err
+	}
+	creds := &providers.ImapCredentials{
+		IMAPHost:     in.IMAPHost,
+		IMAPPort:     in.IMAPPort,
+		IMAPTLSMode:  in.IMAPTLSMode,
+		Username:     in.Username,
+		Password:     in.Password,
+		EmailAddress: in.EmailAddress,
+		SMTPHost:     in.SMTPHost,
+		SMTPPort:     in.SMTPPort,
+		SMTPTLSMode:  in.SMTPTLSMode,
+		SMTPUsername: in.SMTPUsername,
+		SMTPPassword: in.SMTPPassword,
+	}
+	address, credsRaw, err := e.verifyImapCredentials(ctx, prov, creds)
+	if err != nil {
+		return nil, nil, err
+	}
+	accessCipher, err := e.Crypto.Encrypt(string(credsRaw))
+	if err != nil {
+		return nil, nil, err
+	}
+	now := e.now()
+	sys := e.sys(ctx, "connect imap mailbox")
+	conn, emitConnected, err := e.upsertImapConnection(
+		sys, actor, profileID, address, providerScopesJSON, accessCipher, backfill, now,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	grant, err := e.Store.UpsertGrant(sys, conn, consumer, strings.TrimSpace(in.Purpose), actor.Subject, scopesJSON, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if emitConnected {
+		e.addConnectionEvent(ctx, conn, models.EventConnectionConnected, fmt.Sprintf("%s:connected:%d", conn.ID, now.UnixNano()), map[string]any{
+			"provider": conn.Provider, "consumer": grant.Consumer,
+		}, now)
+	}
+	return conn, grant, nil
+}
+
+func mergeImapCredentials(creds *providers.ImapCredentials, in UpdateImapCredentialsInput) {
+	oldUsername, oldPassword := creds.Username, creds.Password
+	if strings.TrimSpace(in.IMAPHost) != "" {
+		creds.IMAPHost = in.IMAPHost
+	}
+	if in.IMAPPort != 0 {
+		creds.IMAPPort = in.IMAPPort
+	}
+	if strings.TrimSpace(in.IMAPTLSMode) != "" {
+		creds.IMAPTLSMode = in.IMAPTLSMode
+	}
+	if strings.TrimSpace(in.Username) != "" {
+		creds.Username = in.Username
+	}
+	if in.Password != "" {
+		creds.Password = in.Password
+	}
+	if strings.TrimSpace(in.EmailAddress) != "" {
+		creds.EmailAddress = in.EmailAddress
+	}
+	if strings.TrimSpace(in.SMTPHost) != "" {
+		if !strings.EqualFold(strings.TrimSpace(in.SMTPHost), strings.TrimSpace(creds.SMTPHost)) && in.SMTPPort == 0 {
+			creds.SMTPPort = 0
+		}
+		creds.SMTPHost = in.SMTPHost
+	}
+	if in.SMTPPort != 0 {
+		creds.SMTPPort = in.SMTPPort
+	}
+	if strings.TrimSpace(in.SMTPTLSMode) != "" {
+		creds.SMTPTLSMode = in.SMTPTLSMode
+	}
+	if strings.TrimSpace(in.SMTPUsername) != "" {
+		creds.SMTPUsername = in.SMTPUsername
+	} else if creds.SMTPUsername == oldUsername && creds.Username != oldUsername {
+		creds.SMTPUsername = creds.Username
+	}
+	if in.SMTPPassword != "" {
+		creds.SMTPPassword = in.SMTPPassword
+	} else if creds.SMTPPassword == oldPassword && creds.Password != oldPassword {
+		creds.SMTPPassword = creds.Password
+	}
+	if creds.SMTPHost != "" && creds.SMTPUsername == "" {
+		creds.SMTPUsername = creds.Username
+	}
+	if creds.SMTPHost != "" && creds.SMTPPassword == "" {
+		creds.SMTPPassword = creds.Password
+	}
+}
+
+// UpdateImapCredentials rotates IMAP/SMTP settings or passwords after verifying
+// the new login. Empty fields keep the existing values; passwords stay
+// write-only.
+func (e *Engine) UpdateImapCredentials(ctx context.Context, actor Actor, in UpdateImapCredentialsInput) (*models.Connection, error) {
+	if strings.TrimSpace(in.ConnectionID) == "" {
+		return nil, fmt.Errorf("%w: connection_id is required", ErrInvalid)
+	}
+	conn, err := e.connectionForActor(ctx, in.ConnectionID, actor, ScopeConnectionsRead)
+	if err != nil {
+		return nil, err
+	}
+	if conn.Provider != models.ProviderImap {
+		return nil, fmt.Errorf("%w: connection is not an IMAP mailbox", ErrConflict)
+	}
+	if conn.Status == models.StatusRevoked {
+		return nil, fmt.Errorf("%w: a disconnected mailbox cannot be updated; reconnect it instead", ErrConflict)
+	}
+	prov, ok := e.provider(models.ProviderImap)
+	if !ok {
+		return nil, fmt.Errorf("%w: provider imap is not configured", ErrInvalid)
+	}
+	raw, err := e.Crypto.Decrypt(conn.AccessTokenCipher)
+	if err != nil {
+		return nil, fmt.Errorf("%w: stored imap credentials unreadable", ErrProvider)
+	}
+	var creds providers.ImapCredentials
+	if unmarshalErr := json.Unmarshal([]byte(raw), &creds); unmarshalErr != nil {
+		return nil, fmt.Errorf("%w: stored imap credentials invalid", ErrProvider)
+	}
+	mergeImapCredentials(&creds, in)
+	address, credsRaw, err := e.verifyImapCredentials(ctx, prov, &creds)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(address, conn.Address) {
+		existing, findErr := e.Store.FindActiveConnectionByAddress(e.sys(ctx, "check imap address"), conn.ProfileID, models.ProviderImap, address)
+		if findErr == nil && existing.ID != conn.ID {
+			return nil, fmt.Errorf("%w: another connection already uses this address", ErrConflict)
+		}
+		if findErr != nil && !errors.Is(findErr, repository.ErrNotFound) {
+			return nil, findErr
+		}
+	}
+	accessCipher, err := e.Crypto.Encrypt(string(credsRaw))
+	if err != nil {
+		return nil, err
+	}
+	now := e.now()
+	wasStatus := conn.Status
+	fields := map[string]any{
+		"access_token_cipher":  accessCipher,
+		"refresh_token_cipher": "",
+		"token_expires_at":     nil,
+		"address":              address,
+		"status":               models.StatusActive,
+		"last_error_code":      "",
+		"verified_at":          now,
+	}
+	if updateErr := e.Store.UpdateConnection(e.sys(ctx, "update imap credentials"), conn.ID, now, fields); updateErr != nil {
+		return nil, updateErr
+	}
+	conn.AccessTokenCipher = accessCipher
+	conn.RefreshTokenCipher = ""
+	conn.TokenExpiresAt = nil
+	conn.Address = address
+	conn.Status = models.StatusActive
+	conn.LastErrorCode = ""
+	conn.VerifiedAt = &now
+	conn.ModifiedAt = now
+	if wasStatus != models.StatusActive {
+		e.addConnectionEvent(ctx, conn, models.EventConnectionResumed, fmt.Sprintf("%s:credentials_updated:%d", conn.ID, now.UnixNano()), map[string]any{"provider": conn.Provider}, now)
+	}
+	return conn, nil
+}
+
+// ImapConnectionSettings is the non-secret server configuration for an IMAP
+// connection, safe to show to its owner in a settings UI.
+type ImapConnectionSettings struct {
+	IMAPHost     string
+	IMAPPort     int
+	IMAPTLSMode  string
+	Username     string
+	SMTPHost     string
+	SMTPPort     int
+	SMTPTLSMode  string
+	SMTPUsername string
+}
+
+// ImapSettings decrypts only non-secret fields for display. Passwords are never
+// returned and decrypt failures simply hide the optional settings.
+func (e *Engine) ImapSettings(conn *models.Connection) *ImapConnectionSettings {
+	if e == nil || e.Crypto == nil || conn == nil || conn.Provider != models.ProviderImap || conn.AccessTokenCipher == "" {
+		return nil
+	}
+	raw, err := e.Crypto.Decrypt(conn.AccessTokenCipher)
+	if err != nil {
+		return nil
+	}
+	var creds providers.ImapCredentials
+	if err := json.Unmarshal([]byte(raw), &creds); err != nil {
+		return nil
+	}
+	return &ImapConnectionSettings{
+		IMAPHost:     creds.IMAPHost,
+		IMAPPort:     creds.IMAPPort,
+		IMAPTLSMode:  creds.IMAPTLSMode,
+		Username:     creds.Username,
+		SMTPHost:     creds.SMTPHost,
+		SMTPPort:     creds.SMTPPort,
+		SMTPTLSMode:  creds.SMTPTLSMode,
+		SMTPUsername: creds.SMTPUsername,
 	}
 }
 

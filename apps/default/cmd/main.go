@@ -145,6 +145,12 @@ func buildEngineConfig(cfg config.MailboxConfig) (business.Config, error) {
 			allowedHosts = append(allowedHosts, trimmed)
 		}
 	}
+	allowedImapHosts := make([]string, 0)
+	for _, host := range strings.Split(cfg.AllowedImapHosts, ",") {
+		if trimmed := strings.TrimSpace(host); trimmed != "" {
+			allowedImapHosts = append(allowedImapHosts, trimmed)
+		}
+	}
 	return business.Config{
 		ForwardingDomain:    cfg.ForwardingDomain,
 		BodyCacheTTL:        bodyTTL,
@@ -156,11 +162,13 @@ func buildEngineConfig(cfg config.MailboxConfig) (business.Config, error) {
 		SyncMaxMessages:     cfg.SyncMaxMessages,
 		SyncBatchLimit:      cfg.SyncBatchLimit,
 		AllowedReturnHosts:  allowedHosts,
+		AllowedImapHosts:    allowedImapHosts,
 	}, nil
 }
 
 func buildProviders(cfg config.MailboxConfig) map[string]providers.Provider {
 	registry := make(map[string]providers.Provider)
+	registry[models.ProviderImap] = providers.NewIMAP()
 	base := strings.TrimRight(cfg.PublicBaseURL, "/")
 	gmailRedirect := cfg.GmailRedirectURI
 	if gmailRedirect == "" {

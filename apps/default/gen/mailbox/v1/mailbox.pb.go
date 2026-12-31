@@ -32,6 +32,7 @@ const (
 	Provider_PROVIDER_GMAIL       Provider = 1
 	Provider_PROVIDER_MICROSOFT   Provider = 2
 	Provider_PROVIDER_FORWARDING  Provider = 3
+	Provider_PROVIDER_IMAP        Provider = 4
 )
 
 // Enum value maps for Provider.
@@ -41,12 +42,14 @@ var (
 		1: "PROVIDER_GMAIL",
 		2: "PROVIDER_MICROSOFT",
 		3: "PROVIDER_FORWARDING",
+		4: "PROVIDER_IMAP",
 	}
 	Provider_value = map[string]int32{
 		"PROVIDER_UNSPECIFIED": 0,
 		"PROVIDER_GMAIL":       1,
 		"PROVIDER_MICROSOFT":   2,
 		"PROVIDER_FORWARDING":  3,
+		"PROVIDER_IMAP":        4,
 	}
 )
 
@@ -420,8 +423,11 @@ type MailboxConnection struct {
 	CreatedAt          *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt          *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	Verified           bool                   `protobuf:"varint,12,opt,name=verified,proto3" json:"verified,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Non-secret IMAP/SMTP server settings for user-facing management. Passwords
+	// are write-only and are never returned by any RPC.
+	Imap          *ImapConnectionInfo `protobuf:"bytes,13,opt,name=imap,proto3" json:"imap,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MailboxConnection) Reset() {
@@ -538,6 +544,123 @@ func (x *MailboxConnection) GetVerified() bool {
 	return false
 }
 
+func (x *MailboxConnection) GetImap() *ImapConnectionInfo {
+	if x != nil {
+		return x.Imap
+	}
+	return nil
+}
+
+// ImapConnectionInfo is the safe, non-secret configuration of an IMAP/SMTP
+// connection. Passwords are never included.
+type ImapConnectionInfo struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ImapHost       string                 `protobuf:"bytes,1,opt,name=imap_host,json=imapHost,proto3" json:"imap_host,omitempty"`
+	ImapPort       int32                  `protobuf:"varint,2,opt,name=imap_port,json=imapPort,proto3" json:"imap_port,omitempty"`
+	ImapTlsMode    string                 `protobuf:"bytes,3,opt,name=imap_tls_mode,json=imapTlsMode,proto3" json:"imap_tls_mode,omitempty"`
+	Username       string                 `protobuf:"bytes,4,opt,name=username,proto3" json:"username,omitempty"`
+	SmtpHost       string                 `protobuf:"bytes,5,opt,name=smtp_host,json=smtpHost,proto3" json:"smtp_host,omitempty"`
+	SmtpPort       int32                  `protobuf:"varint,6,opt,name=smtp_port,json=smtpPort,proto3" json:"smtp_port,omitempty"`
+	SmtpTlsMode    string                 `protobuf:"bytes,7,opt,name=smtp_tls_mode,json=smtpTlsMode,proto3" json:"smtp_tls_mode,omitempty"`
+	SmtpUsername   string                 `protobuf:"bytes,8,opt,name=smtp_username,json=smtpUsername,proto3" json:"smtp_username,omitempty"`
+	SmtpConfigured bool                   `protobuf:"varint,9,opt,name=smtp_configured,json=smtpConfigured,proto3" json:"smtp_configured,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ImapConnectionInfo) Reset() {
+	*x = ImapConnectionInfo{}
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImapConnectionInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImapConnectionInfo) ProtoMessage() {}
+
+func (x *ImapConnectionInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImapConnectionInfo.ProtoReflect.Descriptor instead.
+func (*ImapConnectionInfo) Descriptor() ([]byte, []int) {
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ImapConnectionInfo) GetImapHost() string {
+	if x != nil {
+		return x.ImapHost
+	}
+	return ""
+}
+
+func (x *ImapConnectionInfo) GetImapPort() int32 {
+	if x != nil {
+		return x.ImapPort
+	}
+	return 0
+}
+
+func (x *ImapConnectionInfo) GetImapTlsMode() string {
+	if x != nil {
+		return x.ImapTlsMode
+	}
+	return ""
+}
+
+func (x *ImapConnectionInfo) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *ImapConnectionInfo) GetSmtpHost() string {
+	if x != nil {
+		return x.SmtpHost
+	}
+	return ""
+}
+
+func (x *ImapConnectionInfo) GetSmtpPort() int32 {
+	if x != nil {
+		return x.SmtpPort
+	}
+	return 0
+}
+
+func (x *ImapConnectionInfo) GetSmtpTlsMode() string {
+	if x != nil {
+		return x.SmtpTlsMode
+	}
+	return ""
+}
+
+func (x *ImapConnectionInfo) GetSmtpUsername() string {
+	if x != nil {
+		return x.SmtpUsername
+	}
+	return ""
+}
+
+func (x *ImapConnectionInfo) GetSmtpConfigured() bool {
+	if x != nil {
+		return x.SmtpConfigured
+	}
+	return false
+}
+
 // MailboxMessage is normalized message metadata. body_text is populated only by
 // GetMessage when include_body is true and the body cache is available.
 type MailboxMessage struct {
@@ -565,7 +688,7 @@ type MailboxMessage struct {
 
 func (x *MailboxMessage) Reset() {
 	*x = MailboxMessage{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[2]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -577,7 +700,7 @@ func (x *MailboxMessage) String() string {
 func (*MailboxMessage) ProtoMessage() {}
 
 func (x *MailboxMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[2]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -590,7 +713,7 @@ func (x *MailboxMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailboxMessage.ProtoReflect.Descriptor instead.
 func (*MailboxMessage) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{2}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *MailboxMessage) GetId() string {
@@ -738,7 +861,7 @@ type MailboxDraft struct {
 
 func (x *MailboxDraft) Reset() {
 	*x = MailboxDraft{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[3]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +873,7 @@ func (x *MailboxDraft) String() string {
 func (*MailboxDraft) ProtoMessage() {}
 
 func (x *MailboxDraft) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[3]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +886,7 @@ func (x *MailboxDraft) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailboxDraft.ProtoReflect.Descriptor instead.
 func (*MailboxDraft) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{3}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *MailboxDraft) GetId() string {
@@ -886,7 +1009,7 @@ type CreateDraftRequest struct {
 
 func (x *CreateDraftRequest) Reset() {
 	*x = CreateDraftRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[4]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -898,7 +1021,7 @@ func (x *CreateDraftRequest) String() string {
 func (*CreateDraftRequest) ProtoMessage() {}
 
 func (x *CreateDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[4]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -911,7 +1034,7 @@ func (x *CreateDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDraftRequest.ProtoReflect.Descriptor instead.
 func (*CreateDraftRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{4}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateDraftRequest) GetProfileId() string {
@@ -994,7 +1117,7 @@ type CreateDraftResponse struct {
 
 func (x *CreateDraftResponse) Reset() {
 	*x = CreateDraftResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[5]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1006,7 +1129,7 @@ func (x *CreateDraftResponse) String() string {
 func (*CreateDraftResponse) ProtoMessage() {}
 
 func (x *CreateDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[5]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1019,7 +1142,7 @@ func (x *CreateDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDraftResponse.ProtoReflect.Descriptor instead.
 func (*CreateDraftResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{5}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateDraftResponse) GetDraft() *MailboxDraft {
@@ -1050,7 +1173,7 @@ type UpdateDraftRequest struct {
 
 func (x *UpdateDraftRequest) Reset() {
 	*x = UpdateDraftRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[6]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1062,7 +1185,7 @@ func (x *UpdateDraftRequest) String() string {
 func (*UpdateDraftRequest) ProtoMessage() {}
 
 func (x *UpdateDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[6]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1075,7 +1198,7 @@ func (x *UpdateDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateDraftRequest.ProtoReflect.Descriptor instead.
 func (*UpdateDraftRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{6}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *UpdateDraftRequest) GetDraftId() string {
@@ -1129,7 +1252,7 @@ type UpdateDraftResponse struct {
 
 func (x *UpdateDraftResponse) Reset() {
 	*x = UpdateDraftResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[7]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1141,7 +1264,7 @@ func (x *UpdateDraftResponse) String() string {
 func (*UpdateDraftResponse) ProtoMessage() {}
 
 func (x *UpdateDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[7]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1154,7 +1277,7 @@ func (x *UpdateDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateDraftResponse.ProtoReflect.Descriptor instead.
 func (*UpdateDraftResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{7}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *UpdateDraftResponse) GetDraft() *MailboxDraft {
@@ -1173,7 +1296,7 @@ type DeleteDraftRequest struct {
 
 func (x *DeleteDraftRequest) Reset() {
 	*x = DeleteDraftRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[8]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1185,7 +1308,7 @@ func (x *DeleteDraftRequest) String() string {
 func (*DeleteDraftRequest) ProtoMessage() {}
 
 func (x *DeleteDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[8]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1198,7 +1321,7 @@ func (x *DeleteDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDraftRequest.ProtoReflect.Descriptor instead.
 func (*DeleteDraftRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{8}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DeleteDraftRequest) GetDraftId() string {
@@ -1216,7 +1339,7 @@ type DeleteDraftResponse struct {
 
 func (x *DeleteDraftResponse) Reset() {
 	*x = DeleteDraftResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[9]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1228,7 +1351,7 @@ func (x *DeleteDraftResponse) String() string {
 func (*DeleteDraftResponse) ProtoMessage() {}
 
 func (x *DeleteDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[9]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1241,7 +1364,7 @@ func (x *DeleteDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDraftResponse.ProtoReflect.Descriptor instead.
 func (*DeleteDraftResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{9}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{10}
 }
 
 type ListDraftsRequest struct {
@@ -1255,7 +1378,7 @@ type ListDraftsRequest struct {
 
 func (x *ListDraftsRequest) Reset() {
 	*x = ListDraftsRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[10]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1267,7 +1390,7 @@ func (x *ListDraftsRequest) String() string {
 func (*ListDraftsRequest) ProtoMessage() {}
 
 func (x *ListDraftsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[10]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1280,7 +1403,7 @@ func (x *ListDraftsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDraftsRequest.ProtoReflect.Descriptor instead.
 func (*ListDraftsRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{10}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListDraftsRequest) GetProfileId() string {
@@ -1313,7 +1436,7 @@ type ListDraftsResponse struct {
 
 func (x *ListDraftsResponse) Reset() {
 	*x = ListDraftsResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[11]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1325,7 +1448,7 @@ func (x *ListDraftsResponse) String() string {
 func (*ListDraftsResponse) ProtoMessage() {}
 
 func (x *ListDraftsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[11]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1338,7 +1461,7 @@ func (x *ListDraftsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDraftsResponse.ProtoReflect.Descriptor instead.
 func (*ListDraftsResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{11}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListDraftsResponse) GetDrafts() []*MailboxDraft {
@@ -1367,7 +1490,7 @@ type MailboxEvent struct {
 
 func (x *MailboxEvent) Reset() {
 	*x = MailboxEvent{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[12]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1379,7 +1502,7 @@ func (x *MailboxEvent) String() string {
 func (*MailboxEvent) ProtoMessage() {}
 
 func (x *MailboxEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[12]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1392,7 +1515,7 @@ func (x *MailboxEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailboxEvent.ProtoReflect.Descriptor instead.
 func (*MailboxEvent) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{12}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *MailboxEvent) GetId() string {
@@ -1489,7 +1612,7 @@ type StartConnectionRequest struct {
 
 func (x *StartConnectionRequest) Reset() {
 	*x = StartConnectionRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[13]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1501,7 +1624,7 @@ func (x *StartConnectionRequest) String() string {
 func (*StartConnectionRequest) ProtoMessage() {}
 
 func (x *StartConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[13]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1514,7 +1637,7 @@ func (x *StartConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartConnectionRequest.ProtoReflect.Descriptor instead.
 func (*StartConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{13}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StartConnectionRequest) GetProvider() Provider {
@@ -1586,7 +1709,7 @@ type StartConnectionResponse struct {
 
 func (x *StartConnectionResponse) Reset() {
 	*x = StartConnectionResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[14]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1598,7 +1721,7 @@ func (x *StartConnectionResponse) String() string {
 func (*StartConnectionResponse) ProtoMessage() {}
 
 func (x *StartConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[14]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1611,7 +1734,7 @@ func (x *StartConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartConnectionResponse.ProtoReflect.Descriptor instead.
 func (*StartConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{14}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *StartConnectionResponse) GetAuthorizationUrl() string {
@@ -1649,6 +1772,407 @@ func (x *StartConnectionResponse) GetForwardingAddress() string {
 	return ""
 }
 
+// ConnectImap connects a standard IMAP/SMTP mailbox with an app password (or
+// provider-issued password). The service verifies IMAP login before storing
+// the encrypted credentials; credentials are never returned by any API and can
+// be rotated with UpdateImapCredentials. SMTP settings are stored for the
+// separately consented send capability; sending is not exposed yet.
+type ConnectImapRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProfileId string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	Consumer  string                 `protobuf:"bytes,2,opt,name=consumer,proto3" json:"consumer,omitempty"`
+	Purpose   string                 `protobuf:"bytes,3,opt,name=purpose,proto3" json:"purpose,omitempty"`
+	Scopes    []string               `protobuf:"bytes,4,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	ImapHost  string                 `protobuf:"bytes,5,opt,name=imap_host,json=imapHost,proto3" json:"imap_host,omitempty"`
+	ImapPort  int32                  `protobuf:"varint,6,opt,name=imap_port,json=imapPort,proto3" json:"imap_port,omitempty"`
+	// "tls" (default, 993), "starttls" (143) or "none" (loopback tests only).
+	ImapTlsMode        string `protobuf:"bytes,7,opt,name=imap_tls_mode,json=imapTlsMode,proto3" json:"imap_tls_mode,omitempty"`
+	Username           string `protobuf:"bytes,8,opt,name=username,proto3" json:"username,omitempty"`
+	Password           string `protobuf:"bytes,9,opt,name=password,proto3" json:"password,omitempty"`
+	EmailAddress       string `protobuf:"bytes,10,opt,name=email_address,json=emailAddress,proto3" json:"email_address,omitempty"`
+	SmtpHost           string `protobuf:"bytes,11,opt,name=smtp_host,json=smtpHost,proto3" json:"smtp_host,omitempty"`
+	SmtpPort           int32  `protobuf:"varint,12,opt,name=smtp_port,json=smtpPort,proto3" json:"smtp_port,omitempty"`
+	SmtpTlsMode        string `protobuf:"bytes,13,opt,name=smtp_tls_mode,json=smtpTlsMode,proto3" json:"smtp_tls_mode,omitempty"`
+	SmtpUsername       string `protobuf:"bytes,14,opt,name=smtp_username,json=smtpUsername,proto3" json:"smtp_username,omitempty"`
+	SmtpPassword       string `protobuf:"bytes,15,opt,name=smtp_password,json=smtpPassword,proto3" json:"smtp_password,omitempty"`
+	BackfillWindowDays int32  `protobuf:"varint,16,opt,name=backfill_window_days,json=backfillWindowDays,proto3" json:"backfill_window_days,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *ConnectImapRequest) Reset() {
+	*x = ConnectImapRequest{}
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectImapRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectImapRequest) ProtoMessage() {}
+
+func (x *ConnectImapRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectImapRequest.ProtoReflect.Descriptor instead.
+func (*ConnectImapRequest) Descriptor() ([]byte, []int) {
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ConnectImapRequest) GetProfileId() string {
+	if x != nil {
+		return x.ProfileId
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetConsumer() string {
+	if x != nil {
+		return x.Consumer
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetPurpose() string {
+	if x != nil {
+		return x.Purpose
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetScopes() []string {
+	if x != nil {
+		return x.Scopes
+	}
+	return nil
+}
+
+func (x *ConnectImapRequest) GetImapHost() string {
+	if x != nil {
+		return x.ImapHost
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetImapPort() int32 {
+	if x != nil {
+		return x.ImapPort
+	}
+	return 0
+}
+
+func (x *ConnectImapRequest) GetImapTlsMode() string {
+	if x != nil {
+		return x.ImapTlsMode
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetEmailAddress() string {
+	if x != nil {
+		return x.EmailAddress
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetSmtpHost() string {
+	if x != nil {
+		return x.SmtpHost
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetSmtpPort() int32 {
+	if x != nil {
+		return x.SmtpPort
+	}
+	return 0
+}
+
+func (x *ConnectImapRequest) GetSmtpTlsMode() string {
+	if x != nil {
+		return x.SmtpTlsMode
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetSmtpUsername() string {
+	if x != nil {
+		return x.SmtpUsername
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetSmtpPassword() string {
+	if x != nil {
+		return x.SmtpPassword
+	}
+	return ""
+}
+
+func (x *ConnectImapRequest) GetBackfillWindowDays() int32 {
+	if x != nil {
+		return x.BackfillWindowDays
+	}
+	return 0
+}
+
+type ConnectImapResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Connection    *MailboxConnection     `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
+	Grant         *MailboxGrant          `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConnectImapResponse) Reset() {
+	*x = ConnectImapResponse{}
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectImapResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectImapResponse) ProtoMessage() {}
+
+func (x *ConnectImapResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectImapResponse.ProtoReflect.Descriptor instead.
+func (*ConnectImapResponse) Descriptor() ([]byte, []int) {
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ConnectImapResponse) GetConnection() *MailboxConnection {
+	if x != nil {
+		return x.Connection
+	}
+	return nil
+}
+
+func (x *ConnectImapResponse) GetGrant() *MailboxGrant {
+	if x != nil {
+		return x.Grant
+	}
+	return nil
+}
+
+// UpdateImapCredentials rotates the encrypted IMAP/SMTP credentials of an
+// existing IMAP connection after verifying the IMAP login. Empty fields keep
+// their current values; password/smtp_password are write-only.
+type UpdateImapCredentialsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId  string                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	ImapHost      string                 `protobuf:"bytes,2,opt,name=imap_host,json=imapHost,proto3" json:"imap_host,omitempty"`
+	ImapPort      int32                  `protobuf:"varint,3,opt,name=imap_port,json=imapPort,proto3" json:"imap_port,omitempty"`
+	ImapTlsMode   string                 `protobuf:"bytes,4,opt,name=imap_tls_mode,json=imapTlsMode,proto3" json:"imap_tls_mode,omitempty"`
+	Username      string                 `protobuf:"bytes,5,opt,name=username,proto3" json:"username,omitempty"`
+	Password      string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"`
+	EmailAddress  string                 `protobuf:"bytes,7,opt,name=email_address,json=emailAddress,proto3" json:"email_address,omitempty"`
+	SmtpHost      string                 `protobuf:"bytes,8,opt,name=smtp_host,json=smtpHost,proto3" json:"smtp_host,omitempty"`
+	SmtpPort      int32                  `protobuf:"varint,9,opt,name=smtp_port,json=smtpPort,proto3" json:"smtp_port,omitempty"`
+	SmtpTlsMode   string                 `protobuf:"bytes,10,opt,name=smtp_tls_mode,json=smtpTlsMode,proto3" json:"smtp_tls_mode,omitempty"`
+	SmtpUsername  string                 `protobuf:"bytes,11,opt,name=smtp_username,json=smtpUsername,proto3" json:"smtp_username,omitempty"`
+	SmtpPassword  string                 `protobuf:"bytes,12,opt,name=smtp_password,json=smtpPassword,proto3" json:"smtp_password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateImapCredentialsRequest) Reset() {
+	*x = UpdateImapCredentialsRequest{}
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateImapCredentialsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateImapCredentialsRequest) ProtoMessage() {}
+
+func (x *UpdateImapCredentialsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateImapCredentialsRequest.ProtoReflect.Descriptor instead.
+func (*UpdateImapCredentialsRequest) Descriptor() ([]byte, []int) {
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *UpdateImapCredentialsRequest) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetImapHost() string {
+	if x != nil {
+		return x.ImapHost
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetImapPort() int32 {
+	if x != nil {
+		return x.ImapPort
+	}
+	return 0
+}
+
+func (x *UpdateImapCredentialsRequest) GetImapTlsMode() string {
+	if x != nil {
+		return x.ImapTlsMode
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetEmailAddress() string {
+	if x != nil {
+		return x.EmailAddress
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetSmtpHost() string {
+	if x != nil {
+		return x.SmtpHost
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetSmtpPort() int32 {
+	if x != nil {
+		return x.SmtpPort
+	}
+	return 0
+}
+
+func (x *UpdateImapCredentialsRequest) GetSmtpTlsMode() string {
+	if x != nil {
+		return x.SmtpTlsMode
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetSmtpUsername() string {
+	if x != nil {
+		return x.SmtpUsername
+	}
+	return ""
+}
+
+func (x *UpdateImapCredentialsRequest) GetSmtpPassword() string {
+	if x != nil {
+		return x.SmtpPassword
+	}
+	return ""
+}
+
+type UpdateImapCredentialsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Connection    *MailboxConnection     `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateImapCredentialsResponse) Reset() {
+	*x = UpdateImapCredentialsResponse{}
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateImapCredentialsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateImapCredentialsResponse) ProtoMessage() {}
+
+func (x *UpdateImapCredentialsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateImapCredentialsResponse.ProtoReflect.Descriptor instead.
+func (*UpdateImapCredentialsResponse) Descriptor() ([]byte, []int) {
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *UpdateImapCredentialsResponse) GetConnection() *MailboxConnection {
+	if x != nil {
+		return x.Connection
+	}
+	return nil
+}
+
 type ListConnectionsRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ProfileId      string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
@@ -1659,7 +2183,7 @@ type ListConnectionsRequest struct {
 
 func (x *ListConnectionsRequest) Reset() {
 	*x = ListConnectionsRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[15]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1671,7 +2195,7 @@ func (x *ListConnectionsRequest) String() string {
 func (*ListConnectionsRequest) ProtoMessage() {}
 
 func (x *ListConnectionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[15]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1684,7 +2208,7 @@ func (x *ListConnectionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListConnectionsRequest.ProtoReflect.Descriptor instead.
 func (*ListConnectionsRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{15}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListConnectionsRequest) GetProfileId() string {
@@ -1710,7 +2234,7 @@ type ListConnectionsResponse struct {
 
 func (x *ListConnectionsResponse) Reset() {
 	*x = ListConnectionsResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[16]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1722,7 +2246,7 @@ func (x *ListConnectionsResponse) String() string {
 func (*ListConnectionsResponse) ProtoMessage() {}
 
 func (x *ListConnectionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[16]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1735,7 +2259,7 @@ func (x *ListConnectionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListConnectionsResponse.ProtoReflect.Descriptor instead.
 func (*ListConnectionsResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{16}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListConnectionsResponse) GetConnections() []*MailboxConnection {
@@ -1754,7 +2278,7 @@ type GetConnectionRequest struct {
 
 func (x *GetConnectionRequest) Reset() {
 	*x = GetConnectionRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[17]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1766,7 +2290,7 @@ func (x *GetConnectionRequest) String() string {
 func (*GetConnectionRequest) ProtoMessage() {}
 
 func (x *GetConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[17]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1779,7 +2303,7 @@ func (x *GetConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConnectionRequest.ProtoReflect.Descriptor instead.
 func (*GetConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{17}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetConnectionRequest) GetConnectionId() string {
@@ -1798,7 +2322,7 @@ type GetConnectionResponse struct {
 
 func (x *GetConnectionResponse) Reset() {
 	*x = GetConnectionResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[18]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1810,7 +2334,7 @@ func (x *GetConnectionResponse) String() string {
 func (*GetConnectionResponse) ProtoMessage() {}
 
 func (x *GetConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[18]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1823,7 +2347,7 @@ func (x *GetConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConnectionResponse.ProtoReflect.Descriptor instead.
 func (*GetConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{18}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetConnectionResponse) GetConnection() *MailboxConnection {
@@ -1842,7 +2366,7 @@ type PauseConnectionRequest struct {
 
 func (x *PauseConnectionRequest) Reset() {
 	*x = PauseConnectionRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[19]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1854,7 +2378,7 @@ func (x *PauseConnectionRequest) String() string {
 func (*PauseConnectionRequest) ProtoMessage() {}
 
 func (x *PauseConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[19]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1867,7 +2391,7 @@ func (x *PauseConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseConnectionRequest.ProtoReflect.Descriptor instead.
 func (*PauseConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{19}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PauseConnectionRequest) GetConnectionId() string {
@@ -1886,7 +2410,7 @@ type PauseConnectionResponse struct {
 
 func (x *PauseConnectionResponse) Reset() {
 	*x = PauseConnectionResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[20]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1898,7 +2422,7 @@ func (x *PauseConnectionResponse) String() string {
 func (*PauseConnectionResponse) ProtoMessage() {}
 
 func (x *PauseConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[20]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1911,7 +2435,7 @@ func (x *PauseConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseConnectionResponse.ProtoReflect.Descriptor instead.
 func (*PauseConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{20}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *PauseConnectionResponse) GetConnection() *MailboxConnection {
@@ -1930,7 +2454,7 @@ type ResumeConnectionRequest struct {
 
 func (x *ResumeConnectionRequest) Reset() {
 	*x = ResumeConnectionRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[21]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1942,7 +2466,7 @@ func (x *ResumeConnectionRequest) String() string {
 func (*ResumeConnectionRequest) ProtoMessage() {}
 
 func (x *ResumeConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[21]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1955,7 +2479,7 @@ func (x *ResumeConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeConnectionRequest.ProtoReflect.Descriptor instead.
 func (*ResumeConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{21}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ResumeConnectionRequest) GetConnectionId() string {
@@ -1974,7 +2498,7 @@ type ResumeConnectionResponse struct {
 
 func (x *ResumeConnectionResponse) Reset() {
 	*x = ResumeConnectionResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[22]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1986,7 +2510,7 @@ func (x *ResumeConnectionResponse) String() string {
 func (*ResumeConnectionResponse) ProtoMessage() {}
 
 func (x *ResumeConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[22]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1999,7 +2523,7 @@ func (x *ResumeConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeConnectionResponse.ProtoReflect.Descriptor instead.
 func (*ResumeConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{22}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ResumeConnectionResponse) GetConnection() *MailboxConnection {
@@ -2018,7 +2542,7 @@ type DisconnectConnectionRequest struct {
 
 func (x *DisconnectConnectionRequest) Reset() {
 	*x = DisconnectConnectionRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[23]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2030,7 +2554,7 @@ func (x *DisconnectConnectionRequest) String() string {
 func (*DisconnectConnectionRequest) ProtoMessage() {}
 
 func (x *DisconnectConnectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[23]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2043,7 +2567,7 @@ func (x *DisconnectConnectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisconnectConnectionRequest.ProtoReflect.Descriptor instead.
 func (*DisconnectConnectionRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{23}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *DisconnectConnectionRequest) GetConnectionId() string {
@@ -2062,7 +2586,7 @@ type DisconnectConnectionResponse struct {
 
 func (x *DisconnectConnectionResponse) Reset() {
 	*x = DisconnectConnectionResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[24]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2074,7 +2598,7 @@ func (x *DisconnectConnectionResponse) String() string {
 func (*DisconnectConnectionResponse) ProtoMessage() {}
 
 func (x *DisconnectConnectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[24]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2087,7 +2611,7 @@ func (x *DisconnectConnectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisconnectConnectionResponse.ProtoReflect.Descriptor instead.
 func (*DisconnectConnectionResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{24}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *DisconnectConnectionResponse) GetConnection() *MailboxConnection {
@@ -2107,7 +2631,7 @@ type ListGrantsRequest struct {
 
 func (x *ListGrantsRequest) Reset() {
 	*x = ListGrantsRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[25]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2119,7 +2643,7 @@ func (x *ListGrantsRequest) String() string {
 func (*ListGrantsRequest) ProtoMessage() {}
 
 func (x *ListGrantsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[25]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2132,7 +2656,7 @@ func (x *ListGrantsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGrantsRequest.ProtoReflect.Descriptor instead.
 func (*ListGrantsRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{25}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListGrantsRequest) GetProfileId() string {
@@ -2158,7 +2682,7 @@ type ListGrantsResponse struct {
 
 func (x *ListGrantsResponse) Reset() {
 	*x = ListGrantsResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[26]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2170,7 +2694,7 @@ func (x *ListGrantsResponse) String() string {
 func (*ListGrantsResponse) ProtoMessage() {}
 
 func (x *ListGrantsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[26]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2183,7 +2707,7 @@ func (x *ListGrantsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGrantsResponse.ProtoReflect.Descriptor instead.
 func (*ListGrantsResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{26}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ListGrantsResponse) GetGrants() []*MailboxGrant {
@@ -2202,7 +2726,7 @@ type RevokeGrantRequest struct {
 
 func (x *RevokeGrantRequest) Reset() {
 	*x = RevokeGrantRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[27]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2214,7 +2738,7 @@ func (x *RevokeGrantRequest) String() string {
 func (*RevokeGrantRequest) ProtoMessage() {}
 
 func (x *RevokeGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[27]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2227,7 +2751,7 @@ func (x *RevokeGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeGrantRequest.ProtoReflect.Descriptor instead.
 func (*RevokeGrantRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{27}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *RevokeGrantRequest) GetGrantId() string {
@@ -2246,7 +2770,7 @@ type RevokeGrantResponse struct {
 
 func (x *RevokeGrantResponse) Reset() {
 	*x = RevokeGrantResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[28]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2258,7 +2782,7 @@ func (x *RevokeGrantResponse) String() string {
 func (*RevokeGrantResponse) ProtoMessage() {}
 
 func (x *RevokeGrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[28]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2271,7 +2795,7 @@ func (x *RevokeGrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeGrantResponse.ProtoReflect.Descriptor instead.
 func (*RevokeGrantResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{28}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *RevokeGrantResponse) GetGrant() *MailboxGrant {
@@ -2295,7 +2819,7 @@ type ListMessagesRequest struct {
 
 func (x *ListMessagesRequest) Reset() {
 	*x = ListMessagesRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[29]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2307,7 +2831,7 @@ func (x *ListMessagesRequest) String() string {
 func (*ListMessagesRequest) ProtoMessage() {}
 
 func (x *ListMessagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[29]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2320,7 +2844,7 @@ func (x *ListMessagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMessagesRequest.ProtoReflect.Descriptor instead.
 func (*ListMessagesRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{29}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListMessagesRequest) GetProfileId() string {
@@ -2361,7 +2885,7 @@ type ListMessagesResponse struct {
 
 func (x *ListMessagesResponse) Reset() {
 	*x = ListMessagesResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[30]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2373,7 +2897,7 @@ func (x *ListMessagesResponse) String() string {
 func (*ListMessagesResponse) ProtoMessage() {}
 
 func (x *ListMessagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[30]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2386,7 +2910,7 @@ func (x *ListMessagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMessagesResponse.ProtoReflect.Descriptor instead.
 func (*ListMessagesResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{30}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListMessagesResponse) GetMessages() []*MailboxMessage {
@@ -2413,7 +2937,7 @@ type GetMessageRequest struct {
 
 func (x *GetMessageRequest) Reset() {
 	*x = GetMessageRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[31]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2425,7 +2949,7 @@ func (x *GetMessageRequest) String() string {
 func (*GetMessageRequest) ProtoMessage() {}
 
 func (x *GetMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[31]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2438,7 +2962,7 @@ func (x *GetMessageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMessageRequest.ProtoReflect.Descriptor instead.
 func (*GetMessageRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{31}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GetMessageRequest) GetMessageId() string {
@@ -2464,7 +2988,7 @@ type GetMessageResponse struct {
 
 func (x *GetMessageResponse) Reset() {
 	*x = GetMessageResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[32]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2476,7 +3000,7 @@ func (x *GetMessageResponse) String() string {
 func (*GetMessageResponse) ProtoMessage() {}
 
 func (x *GetMessageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[32]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2489,7 +3013,7 @@ func (x *GetMessageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMessageResponse.ProtoReflect.Descriptor instead.
 func (*GetMessageResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{32}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GetMessageResponse) GetMessage() *MailboxMessage {
@@ -2510,7 +3034,7 @@ type ListThreadMessagesRequest struct {
 
 func (x *ListThreadMessagesRequest) Reset() {
 	*x = ListThreadMessagesRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[33]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2522,7 +3046,7 @@ func (x *ListThreadMessagesRequest) String() string {
 func (*ListThreadMessagesRequest) ProtoMessage() {}
 
 func (x *ListThreadMessagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[33]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2535,7 +3059,7 @@ func (x *ListThreadMessagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListThreadMessagesRequest.ProtoReflect.Descriptor instead.
 func (*ListThreadMessagesRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{33}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ListThreadMessagesRequest) GetConnectionId() string {
@@ -2568,7 +3092,7 @@ type ListThreadMessagesResponse struct {
 
 func (x *ListThreadMessagesResponse) Reset() {
 	*x = ListThreadMessagesResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[34]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2580,7 +3104,7 @@ func (x *ListThreadMessagesResponse) String() string {
 func (*ListThreadMessagesResponse) ProtoMessage() {}
 
 func (x *ListThreadMessagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[34]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2593,7 +3117,7 @@ func (x *ListThreadMessagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListThreadMessagesResponse.ProtoReflect.Descriptor instead.
 func (*ListThreadMessagesResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{34}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ListThreadMessagesResponse) GetMessages() []*MailboxMessage {
@@ -2617,7 +3141,7 @@ type ListEventsRequest struct {
 
 func (x *ListEventsRequest) Reset() {
 	*x = ListEventsRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[35]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2629,7 +3153,7 @@ func (x *ListEventsRequest) String() string {
 func (*ListEventsRequest) ProtoMessage() {}
 
 func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[35]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2642,7 +3166,7 @@ func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListEventsRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{35}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListEventsRequest) GetProfileId() string {
@@ -2683,7 +3207,7 @@ type ListEventsResponse struct {
 
 func (x *ListEventsResponse) Reset() {
 	*x = ListEventsResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[36]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2695,7 +3219,7 @@ func (x *ListEventsResponse) String() string {
 func (*ListEventsResponse) ProtoMessage() {}
 
 func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[36]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2708,7 +3232,7 @@ func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListEventsResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{36}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ListEventsResponse) GetEvents() []*MailboxEvent {
@@ -2744,7 +3268,7 @@ type IngestForwardingMessageRequest struct {
 
 func (x *IngestForwardingMessageRequest) Reset() {
 	*x = IngestForwardingMessageRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[37]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2756,7 +3280,7 @@ func (x *IngestForwardingMessageRequest) String() string {
 func (*IngestForwardingMessageRequest) ProtoMessage() {}
 
 func (x *IngestForwardingMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[37]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2769,7 +3293,7 @@ func (x *IngestForwardingMessageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestForwardingMessageRequest.ProtoReflect.Descriptor instead.
 func (*IngestForwardingMessageRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{37}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *IngestForwardingMessageRequest) GetForwardingAddress() string {
@@ -2859,7 +3383,7 @@ type IngestForwardingMessageResponse struct {
 
 func (x *IngestForwardingMessageResponse) Reset() {
 	*x = IngestForwardingMessageResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[38]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2871,7 +3395,7 @@ func (x *IngestForwardingMessageResponse) String() string {
 func (*IngestForwardingMessageResponse) ProtoMessage() {}
 
 func (x *IngestForwardingMessageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[38]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2884,7 +3408,7 @@ func (x *IngestForwardingMessageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestForwardingMessageResponse.ProtoReflect.Descriptor instead.
 func (*IngestForwardingMessageResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{38}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *IngestForwardingMessageResponse) GetMessage() *MailboxMessage {
@@ -2910,7 +3434,7 @@ type ExportProfileDataRequest struct {
 
 func (x *ExportProfileDataRequest) Reset() {
 	*x = ExportProfileDataRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[39]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2922,7 +3446,7 @@ func (x *ExportProfileDataRequest) String() string {
 func (*ExportProfileDataRequest) ProtoMessage() {}
 
 func (x *ExportProfileDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[39]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2935,7 +3459,7 @@ func (x *ExportProfileDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportProfileDataRequest.ProtoReflect.Descriptor instead.
 func (*ExportProfileDataRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{39}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ExportProfileDataRequest) GetProfileId() string {
@@ -2959,7 +3483,7 @@ type ExportProfileDataResponse struct {
 
 func (x *ExportProfileDataResponse) Reset() {
 	*x = ExportProfileDataResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[40]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2971,7 +3495,7 @@ func (x *ExportProfileDataResponse) String() string {
 func (*ExportProfileDataResponse) ProtoMessage() {}
 
 func (x *ExportProfileDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[40]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2984,7 +3508,7 @@ func (x *ExportProfileDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportProfileDataResponse.ProtoReflect.Descriptor instead.
 func (*ExportProfileDataResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{40}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ExportProfileDataResponse) GetProfileId() string {
@@ -3038,7 +3562,7 @@ type DeleteProfileDataRequest struct {
 
 func (x *DeleteProfileDataRequest) Reset() {
 	*x = DeleteProfileDataRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[41]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3050,7 +3574,7 @@ func (x *DeleteProfileDataRequest) String() string {
 func (*DeleteProfileDataRequest) ProtoMessage() {}
 
 func (x *DeleteProfileDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[41]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3063,7 +3587,7 @@ func (x *DeleteProfileDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteProfileDataRequest.ProtoReflect.Descriptor instead.
 func (*DeleteProfileDataRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{41}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *DeleteProfileDataRequest) GetProfileId() string {
@@ -3086,7 +3610,7 @@ type DeleteProfileDataResponse struct {
 
 func (x *DeleteProfileDataResponse) Reset() {
 	*x = DeleteProfileDataResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[42]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3098,7 +3622,7 @@ func (x *DeleteProfileDataResponse) String() string {
 func (*DeleteProfileDataResponse) ProtoMessage() {}
 
 func (x *DeleteProfileDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[42]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3111,7 +3635,7 @@ func (x *DeleteProfileDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteProfileDataResponse.ProtoReflect.Descriptor instead.
 func (*DeleteProfileDataResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{42}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *DeleteProfileDataResponse) GetConnections() int32 {
@@ -3159,7 +3683,7 @@ type RunSyncRequest struct {
 
 func (x *RunSyncRequest) Reset() {
 	*x = RunSyncRequest{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[43]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3171,7 +3695,7 @@ func (x *RunSyncRequest) String() string {
 func (*RunSyncRequest) ProtoMessage() {}
 
 func (x *RunSyncRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[43]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3184,7 +3708,7 @@ func (x *RunSyncRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSyncRequest.ProtoReflect.Descriptor instead.
 func (*RunSyncRequest) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{43}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *RunSyncRequest) GetConnectionId() string {
@@ -3214,7 +3738,7 @@ type RunSyncResponse struct {
 
 func (x *RunSyncResponse) Reset() {
 	*x = RunSyncResponse{}
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[44]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3226,7 +3750,7 @@ func (x *RunSyncResponse) String() string {
 func (*RunSyncResponse) ProtoMessage() {}
 
 func (x *RunSyncResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mailbox_v1_mailbox_proto_msgTypes[44]
+	mi := &file_mailbox_v1_mailbox_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3239,7 +3763,7 @@ func (x *RunSyncResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSyncResponse.ProtoReflect.Descriptor instead.
 func (*RunSyncResponse) Descriptor() ([]byte, []int) {
-	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{44}
+	return file_mailbox_v1_mailbox_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *RunSyncResponse) GetConnections() int32 {
@@ -3293,7 +3817,7 @@ const file_mailbox_v1_mailbox_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"revoked_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\trevokedAt\"\x97\x04\n" +
+	"revoked_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\trevokedAt\"\xcb\x04\n" +
 	"\x11MailboxConnection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -3311,7 +3835,18 @@ const file_mailbox_v1_mailbox_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x1a\n" +
-	"\bverified\x18\f \x01(\bR\bverified\"\xfc\x04\n" +
+	"\bverified\x18\f \x01(\bR\bverified\x122\n" +
+	"\x04imap\x18\r \x01(\v2\x1e.mailbox.v1.ImapConnectionInfoR\x04imap\"\xba\x02\n" +
+	"\x12ImapConnectionInfo\x12\x1b\n" +
+	"\timap_host\x18\x01 \x01(\tR\bimapHost\x12\x1b\n" +
+	"\timap_port\x18\x02 \x01(\x05R\bimapPort\x12\"\n" +
+	"\rimap_tls_mode\x18\x03 \x01(\tR\vimapTlsMode\x12\x1a\n" +
+	"\busername\x18\x04 \x01(\tR\busername\x12\x1b\n" +
+	"\tsmtp_host\x18\x05 \x01(\tR\bsmtpHost\x12\x1b\n" +
+	"\tsmtp_port\x18\x06 \x01(\x05R\bsmtpPort\x12\"\n" +
+	"\rsmtp_tls_mode\x18\a \x01(\tR\vsmtpTlsMode\x12#\n" +
+	"\rsmtp_username\x18\b \x01(\tR\fsmtpUsername\x12'\n" +
+	"\x0fsmtp_configured\x18\t \x01(\bR\x0esmtpConfigured\"\xfc\x04\n" +
 	"\x0eMailboxMessage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rconnection_id\x18\x02 \x01(\tR\fconnectionId\x12\x1d\n" +
@@ -3422,7 +3957,49 @@ const file_mailbox_v1_mailbox_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12#\n" +
 	"\rconnection_id\x18\x04 \x01(\tR\fconnectionId\x12-\n" +
-	"\x12forwarding_address\x18\x05 \x01(\tR\x11forwardingAddress\"`\n" +
+	"\x12forwarding_address\x18\x05 \x01(\tR\x11forwardingAddress\"\x96\x04\n" +
+	"\x12ConnectImapRequest\x12\x1d\n" +
+	"\n" +
+	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x1a\n" +
+	"\bconsumer\x18\x02 \x01(\tR\bconsumer\x12\x18\n" +
+	"\apurpose\x18\x03 \x01(\tR\apurpose\x12\x16\n" +
+	"\x06scopes\x18\x04 \x03(\tR\x06scopes\x12\x1b\n" +
+	"\timap_host\x18\x05 \x01(\tR\bimapHost\x12\x1b\n" +
+	"\timap_port\x18\x06 \x01(\x05R\bimapPort\x12\"\n" +
+	"\rimap_tls_mode\x18\a \x01(\tR\vimapTlsMode\x12\x1a\n" +
+	"\busername\x18\b \x01(\tR\busername\x12\x1a\n" +
+	"\bpassword\x18\t \x01(\tR\bpassword\x12#\n" +
+	"\remail_address\x18\n" +
+	" \x01(\tR\femailAddress\x12\x1b\n" +
+	"\tsmtp_host\x18\v \x01(\tR\bsmtpHost\x12\x1b\n" +
+	"\tsmtp_port\x18\f \x01(\x05R\bsmtpPort\x12\"\n" +
+	"\rsmtp_tls_mode\x18\r \x01(\tR\vsmtpTlsMode\x12#\n" +
+	"\rsmtp_username\x18\x0e \x01(\tR\fsmtpUsername\x12#\n" +
+	"\rsmtp_password\x18\x0f \x01(\tR\fsmtpPassword\x120\n" +
+	"\x14backfill_window_days\x18\x10 \x01(\x05R\x12backfillWindowDays\"\x84\x01\n" +
+	"\x13ConnectImapResponse\x12=\n" +
+	"\n" +
+	"connection\x18\x01 \x01(\v2\x1d.mailbox.v1.MailboxConnectionR\n" +
+	"connection\x12.\n" +
+	"\x05grant\x18\x02 \x01(\v2\x18.mailbox.v1.MailboxGrantR\x05grant\"\xa6\x03\n" +
+	"\x1cUpdateImapCredentialsRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x1b\n" +
+	"\timap_host\x18\x02 \x01(\tR\bimapHost\x12\x1b\n" +
+	"\timap_port\x18\x03 \x01(\x05R\bimapPort\x12\"\n" +
+	"\rimap_tls_mode\x18\x04 \x01(\tR\vimapTlsMode\x12\x1a\n" +
+	"\busername\x18\x05 \x01(\tR\busername\x12\x1a\n" +
+	"\bpassword\x18\x06 \x01(\tR\bpassword\x12#\n" +
+	"\remail_address\x18\a \x01(\tR\femailAddress\x12\x1b\n" +
+	"\tsmtp_host\x18\b \x01(\tR\bsmtpHost\x12\x1b\n" +
+	"\tsmtp_port\x18\t \x01(\x05R\bsmtpPort\x12\"\n" +
+	"\rsmtp_tls_mode\x18\n" +
+	" \x01(\tR\vsmtpTlsMode\x12#\n" +
+	"\rsmtp_username\x18\v \x01(\tR\fsmtpUsername\x12#\n" +
+	"\rsmtp_password\x18\f \x01(\tR\fsmtpPassword\"^\n" +
+	"\x1dUpdateImapCredentialsResponse\x12=\n" +
+	"\n" +
+	"connection\x18\x01 \x01(\v2\x1d.mailbox.v1.MailboxConnectionR\n" +
+	"connection\"`\n" +
 	"\x16ListConnectionsRequest\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12'\n" +
@@ -3540,12 +4117,13 @@ const file_mailbox_v1_mailbox_proto_rawDesc = "" +
 	"\x0emessages_added\x18\x02 \x01(\x05R\rmessagesAdded\x12)\n" +
 	"\x10messages_updated\x18\x03 \x01(\x05R\x0fmessagesUpdated\x12)\n" +
 	"\x10events_published\x18\x04 \x01(\x05R\x0feventsPublished\x12\x16\n" +
-	"\x06errors\x18\x05 \x03(\tR\x06errors*i\n" +
+	"\x06errors\x18\x05 \x03(\tR\x06errors*|\n" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePROVIDER_GMAIL\x10\x01\x12\x16\n" +
 	"\x12PROVIDER_MICROSOFT\x10\x02\x12\x17\n" +
-	"\x13PROVIDER_FORWARDING\x10\x03*\xcc\x01\n" +
+	"\x13PROVIDER_FORWARDING\x10\x03\x12\x11\n" +
+	"\rPROVIDER_IMAP\x10\x04*\xcc\x01\n" +
 	"\x10ConnectionStatus\x12!\n" +
 	"\x1dCONNECTION_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19CONNECTION_STATUS_PENDING\x10\x01\x12\x1c\n" +
@@ -3570,9 +4148,13 @@ const file_mailbox_v1_mailbox_proto_rawDesc = "" +
 	"\x1dEVENT_TYPE_CONNECTION_RESUMED\x10\x04\x12\x1f\n" +
 	"\x1bEVENT_TYPE_MESSAGE_RECEIVED\x10\x05\x12\x1e\n" +
 	"\x1aEVENT_TYPE_MESSAGE_UPDATED\x10\x06\x12\x1e\n" +
-	"\x1aEVENT_TYPE_MESSAGE_DELETED\x10\a2\xaf\x15\n" +
+	"\x1aEVENT_TYPE_MESSAGE_DELETED\x10\a2\xa0\x17\n" +
 	"\x0eMailboxService\x12s\n" +
 	"\x0fStartConnection\x12\".mailbox.v1.StartConnectionRequest\x1a#.mailbox.v1.StartConnectionResponse\"\x17\x82\xb5\x18\x13\n" +
+	"\x11connection_manage\x12g\n" +
+	"\vConnectImap\x12\x1e.mailbox.v1.ConnectImapRequest\x1a\x1f.mailbox.v1.ConnectImapResponse\"\x17\x82\xb5\x18\x13\n" +
+	"\x11connection_manage\x12\x85\x01\n" +
+	"\x15UpdateImapCredentials\x12(.mailbox.v1.UpdateImapCredentialsRequest\x1a).mailbox.v1.UpdateImapCredentialsResponse\"\x17\x82\xb5\x18\x13\n" +
 	"\x11connection_manage\x12s\n" +
 	"\x0fListConnections\x12\".mailbox.v1.ListConnectionsRequest\x1a#.mailbox.v1.ListConnectionsResponse\"\x17\x82\xb5\x18\x13\n" +
 	"\x11connection_manage\x12m\n" +
@@ -3637,7 +4219,7 @@ func file_mailbox_v1_mailbox_proto_rawDescGZIP() []byte {
 }
 
 var file_mailbox_v1_mailbox_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_mailbox_v1_mailbox_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
+var file_mailbox_v1_mailbox_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_mailbox_v1_mailbox_proto_goTypes = []any{
 	(Provider)(0),                           // 0: mailbox.v1.Provider
 	(ConnectionStatus)(0),                   // 1: mailbox.v1.ConnectionStatus
@@ -3646,137 +4228,150 @@ var file_mailbox_v1_mailbox_proto_goTypes = []any{
 	(EventType)(0),                          // 4: mailbox.v1.EventType
 	(*MailboxGrant)(nil),                    // 5: mailbox.v1.MailboxGrant
 	(*MailboxConnection)(nil),               // 6: mailbox.v1.MailboxConnection
-	(*MailboxMessage)(nil),                  // 7: mailbox.v1.MailboxMessage
-	(*MailboxDraft)(nil),                    // 8: mailbox.v1.MailboxDraft
-	(*CreateDraftRequest)(nil),              // 9: mailbox.v1.CreateDraftRequest
-	(*CreateDraftResponse)(nil),             // 10: mailbox.v1.CreateDraftResponse
-	(*UpdateDraftRequest)(nil),              // 11: mailbox.v1.UpdateDraftRequest
-	(*UpdateDraftResponse)(nil),             // 12: mailbox.v1.UpdateDraftResponse
-	(*DeleteDraftRequest)(nil),              // 13: mailbox.v1.DeleteDraftRequest
-	(*DeleteDraftResponse)(nil),             // 14: mailbox.v1.DeleteDraftResponse
-	(*ListDraftsRequest)(nil),               // 15: mailbox.v1.ListDraftsRequest
-	(*ListDraftsResponse)(nil),              // 16: mailbox.v1.ListDraftsResponse
-	(*MailboxEvent)(nil),                    // 17: mailbox.v1.MailboxEvent
-	(*StartConnectionRequest)(nil),          // 18: mailbox.v1.StartConnectionRequest
-	(*StartConnectionResponse)(nil),         // 19: mailbox.v1.StartConnectionResponse
-	(*ListConnectionsRequest)(nil),          // 20: mailbox.v1.ListConnectionsRequest
-	(*ListConnectionsResponse)(nil),         // 21: mailbox.v1.ListConnectionsResponse
-	(*GetConnectionRequest)(nil),            // 22: mailbox.v1.GetConnectionRequest
-	(*GetConnectionResponse)(nil),           // 23: mailbox.v1.GetConnectionResponse
-	(*PauseConnectionRequest)(nil),          // 24: mailbox.v1.PauseConnectionRequest
-	(*PauseConnectionResponse)(nil),         // 25: mailbox.v1.PauseConnectionResponse
-	(*ResumeConnectionRequest)(nil),         // 26: mailbox.v1.ResumeConnectionRequest
-	(*ResumeConnectionResponse)(nil),        // 27: mailbox.v1.ResumeConnectionResponse
-	(*DisconnectConnectionRequest)(nil),     // 28: mailbox.v1.DisconnectConnectionRequest
-	(*DisconnectConnectionResponse)(nil),    // 29: mailbox.v1.DisconnectConnectionResponse
-	(*ListGrantsRequest)(nil),               // 30: mailbox.v1.ListGrantsRequest
-	(*ListGrantsResponse)(nil),              // 31: mailbox.v1.ListGrantsResponse
-	(*RevokeGrantRequest)(nil),              // 32: mailbox.v1.RevokeGrantRequest
-	(*RevokeGrantResponse)(nil),             // 33: mailbox.v1.RevokeGrantResponse
-	(*ListMessagesRequest)(nil),             // 34: mailbox.v1.ListMessagesRequest
-	(*ListMessagesResponse)(nil),            // 35: mailbox.v1.ListMessagesResponse
-	(*GetMessageRequest)(nil),               // 36: mailbox.v1.GetMessageRequest
-	(*GetMessageResponse)(nil),              // 37: mailbox.v1.GetMessageResponse
-	(*ListThreadMessagesRequest)(nil),       // 38: mailbox.v1.ListThreadMessagesRequest
-	(*ListThreadMessagesResponse)(nil),      // 39: mailbox.v1.ListThreadMessagesResponse
-	(*ListEventsRequest)(nil),               // 40: mailbox.v1.ListEventsRequest
-	(*ListEventsResponse)(nil),              // 41: mailbox.v1.ListEventsResponse
-	(*IngestForwardingMessageRequest)(nil),  // 42: mailbox.v1.IngestForwardingMessageRequest
-	(*IngestForwardingMessageResponse)(nil), // 43: mailbox.v1.IngestForwardingMessageResponse
-	(*ExportProfileDataRequest)(nil),        // 44: mailbox.v1.ExportProfileDataRequest
-	(*ExportProfileDataResponse)(nil),       // 45: mailbox.v1.ExportProfileDataResponse
-	(*DeleteProfileDataRequest)(nil),        // 46: mailbox.v1.DeleteProfileDataRequest
-	(*DeleteProfileDataResponse)(nil),       // 47: mailbox.v1.DeleteProfileDataResponse
-	(*RunSyncRequest)(nil),                  // 48: mailbox.v1.RunSyncRequest
-	(*RunSyncResponse)(nil),                 // 49: mailbox.v1.RunSyncResponse
-	(*timestamppb.Timestamp)(nil),           // 50: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),                 // 51: google.protobuf.Struct
+	(*ImapConnectionInfo)(nil),              // 7: mailbox.v1.ImapConnectionInfo
+	(*MailboxMessage)(nil),                  // 8: mailbox.v1.MailboxMessage
+	(*MailboxDraft)(nil),                    // 9: mailbox.v1.MailboxDraft
+	(*CreateDraftRequest)(nil),              // 10: mailbox.v1.CreateDraftRequest
+	(*CreateDraftResponse)(nil),             // 11: mailbox.v1.CreateDraftResponse
+	(*UpdateDraftRequest)(nil),              // 12: mailbox.v1.UpdateDraftRequest
+	(*UpdateDraftResponse)(nil),             // 13: mailbox.v1.UpdateDraftResponse
+	(*DeleteDraftRequest)(nil),              // 14: mailbox.v1.DeleteDraftRequest
+	(*DeleteDraftResponse)(nil),             // 15: mailbox.v1.DeleteDraftResponse
+	(*ListDraftsRequest)(nil),               // 16: mailbox.v1.ListDraftsRequest
+	(*ListDraftsResponse)(nil),              // 17: mailbox.v1.ListDraftsResponse
+	(*MailboxEvent)(nil),                    // 18: mailbox.v1.MailboxEvent
+	(*StartConnectionRequest)(nil),          // 19: mailbox.v1.StartConnectionRequest
+	(*StartConnectionResponse)(nil),         // 20: mailbox.v1.StartConnectionResponse
+	(*ConnectImapRequest)(nil),              // 21: mailbox.v1.ConnectImapRequest
+	(*ConnectImapResponse)(nil),             // 22: mailbox.v1.ConnectImapResponse
+	(*UpdateImapCredentialsRequest)(nil),    // 23: mailbox.v1.UpdateImapCredentialsRequest
+	(*UpdateImapCredentialsResponse)(nil),   // 24: mailbox.v1.UpdateImapCredentialsResponse
+	(*ListConnectionsRequest)(nil),          // 25: mailbox.v1.ListConnectionsRequest
+	(*ListConnectionsResponse)(nil),         // 26: mailbox.v1.ListConnectionsResponse
+	(*GetConnectionRequest)(nil),            // 27: mailbox.v1.GetConnectionRequest
+	(*GetConnectionResponse)(nil),           // 28: mailbox.v1.GetConnectionResponse
+	(*PauseConnectionRequest)(nil),          // 29: mailbox.v1.PauseConnectionRequest
+	(*PauseConnectionResponse)(nil),         // 30: mailbox.v1.PauseConnectionResponse
+	(*ResumeConnectionRequest)(nil),         // 31: mailbox.v1.ResumeConnectionRequest
+	(*ResumeConnectionResponse)(nil),        // 32: mailbox.v1.ResumeConnectionResponse
+	(*DisconnectConnectionRequest)(nil),     // 33: mailbox.v1.DisconnectConnectionRequest
+	(*DisconnectConnectionResponse)(nil),    // 34: mailbox.v1.DisconnectConnectionResponse
+	(*ListGrantsRequest)(nil),               // 35: mailbox.v1.ListGrantsRequest
+	(*ListGrantsResponse)(nil),              // 36: mailbox.v1.ListGrantsResponse
+	(*RevokeGrantRequest)(nil),              // 37: mailbox.v1.RevokeGrantRequest
+	(*RevokeGrantResponse)(nil),             // 38: mailbox.v1.RevokeGrantResponse
+	(*ListMessagesRequest)(nil),             // 39: mailbox.v1.ListMessagesRequest
+	(*ListMessagesResponse)(nil),            // 40: mailbox.v1.ListMessagesResponse
+	(*GetMessageRequest)(nil),               // 41: mailbox.v1.GetMessageRequest
+	(*GetMessageResponse)(nil),              // 42: mailbox.v1.GetMessageResponse
+	(*ListThreadMessagesRequest)(nil),       // 43: mailbox.v1.ListThreadMessagesRequest
+	(*ListThreadMessagesResponse)(nil),      // 44: mailbox.v1.ListThreadMessagesResponse
+	(*ListEventsRequest)(nil),               // 45: mailbox.v1.ListEventsRequest
+	(*ListEventsResponse)(nil),              // 46: mailbox.v1.ListEventsResponse
+	(*IngestForwardingMessageRequest)(nil),  // 47: mailbox.v1.IngestForwardingMessageRequest
+	(*IngestForwardingMessageResponse)(nil), // 48: mailbox.v1.IngestForwardingMessageResponse
+	(*ExportProfileDataRequest)(nil),        // 49: mailbox.v1.ExportProfileDataRequest
+	(*ExportProfileDataResponse)(nil),       // 50: mailbox.v1.ExportProfileDataResponse
+	(*DeleteProfileDataRequest)(nil),        // 51: mailbox.v1.DeleteProfileDataRequest
+	(*DeleteProfileDataResponse)(nil),       // 52: mailbox.v1.DeleteProfileDataResponse
+	(*RunSyncRequest)(nil),                  // 53: mailbox.v1.RunSyncRequest
+	(*RunSyncResponse)(nil),                 // 54: mailbox.v1.RunSyncResponse
+	(*timestamppb.Timestamp)(nil),           // 55: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),                 // 56: google.protobuf.Struct
 }
 var file_mailbox_v1_mailbox_proto_depIdxs = []int32{
 	2,  // 0: mailbox.v1.MailboxGrant.status:type_name -> mailbox.v1.GrantStatus
-	50, // 1: mailbox.v1.MailboxGrant.created_at:type_name -> google.protobuf.Timestamp
-	50, // 2: mailbox.v1.MailboxGrant.revoked_at:type_name -> google.protobuf.Timestamp
+	55, // 1: mailbox.v1.MailboxGrant.created_at:type_name -> google.protobuf.Timestamp
+	55, // 2: mailbox.v1.MailboxGrant.revoked_at:type_name -> google.protobuf.Timestamp
 	0,  // 3: mailbox.v1.MailboxConnection.provider:type_name -> mailbox.v1.Provider
 	1,  // 4: mailbox.v1.MailboxConnection.status:type_name -> mailbox.v1.ConnectionStatus
-	50, // 5: mailbox.v1.MailboxConnection.last_sync_at:type_name -> google.protobuf.Timestamp
-	50, // 6: mailbox.v1.MailboxConnection.created_at:type_name -> google.protobuf.Timestamp
-	50, // 7: mailbox.v1.MailboxConnection.updated_at:type_name -> google.protobuf.Timestamp
-	3,  // 8: mailbox.v1.MailboxMessage.direction:type_name -> mailbox.v1.MessageDirection
-	50, // 9: mailbox.v1.MailboxMessage.received_at:type_name -> google.protobuf.Timestamp
-	50, // 10: mailbox.v1.MailboxMessage.updated_at:type_name -> google.protobuf.Timestamp
-	50, // 11: mailbox.v1.MailboxDraft.created_at:type_name -> google.protobuf.Timestamp
-	50, // 12: mailbox.v1.MailboxDraft.updated_at:type_name -> google.protobuf.Timestamp
-	8,  // 13: mailbox.v1.CreateDraftResponse.draft:type_name -> mailbox.v1.MailboxDraft
-	8,  // 14: mailbox.v1.UpdateDraftResponse.draft:type_name -> mailbox.v1.MailboxDraft
-	8,  // 15: mailbox.v1.ListDraftsResponse.drafts:type_name -> mailbox.v1.MailboxDraft
-	4,  // 16: mailbox.v1.MailboxEvent.type:type_name -> mailbox.v1.EventType
-	50, // 17: mailbox.v1.MailboxEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	51, // 18: mailbox.v1.MailboxEvent.data:type_name -> google.protobuf.Struct
-	0,  // 19: mailbox.v1.StartConnectionRequest.provider:type_name -> mailbox.v1.Provider
-	50, // 20: mailbox.v1.StartConnectionResponse.expires_at:type_name -> google.protobuf.Timestamp
-	6,  // 21: mailbox.v1.ListConnectionsResponse.connections:type_name -> mailbox.v1.MailboxConnection
-	6,  // 22: mailbox.v1.GetConnectionResponse.connection:type_name -> mailbox.v1.MailboxConnection
-	6,  // 23: mailbox.v1.PauseConnectionResponse.connection:type_name -> mailbox.v1.MailboxConnection
-	6,  // 24: mailbox.v1.ResumeConnectionResponse.connection:type_name -> mailbox.v1.MailboxConnection
-	6,  // 25: mailbox.v1.DisconnectConnectionResponse.connection:type_name -> mailbox.v1.MailboxConnection
-	5,  // 26: mailbox.v1.ListGrantsResponse.grants:type_name -> mailbox.v1.MailboxGrant
-	5,  // 27: mailbox.v1.RevokeGrantResponse.grant:type_name -> mailbox.v1.MailboxGrant
-	7,  // 28: mailbox.v1.ListMessagesResponse.messages:type_name -> mailbox.v1.MailboxMessage
-	7,  // 29: mailbox.v1.GetMessageResponse.message:type_name -> mailbox.v1.MailboxMessage
-	7,  // 30: mailbox.v1.ListThreadMessagesResponse.messages:type_name -> mailbox.v1.MailboxMessage
-	17, // 31: mailbox.v1.ListEventsResponse.events:type_name -> mailbox.v1.MailboxEvent
-	50, // 32: mailbox.v1.IngestForwardingMessageRequest.received_at:type_name -> google.protobuf.Timestamp
-	7,  // 33: mailbox.v1.IngestForwardingMessageResponse.message:type_name -> mailbox.v1.MailboxMessage
-	6,  // 34: mailbox.v1.ExportProfileDataResponse.connections:type_name -> mailbox.v1.MailboxConnection
-	5,  // 35: mailbox.v1.ExportProfileDataResponse.grants:type_name -> mailbox.v1.MailboxGrant
-	7,  // 36: mailbox.v1.ExportProfileDataResponse.messages:type_name -> mailbox.v1.MailboxMessage
-	17, // 37: mailbox.v1.ExportProfileDataResponse.events:type_name -> mailbox.v1.MailboxEvent
-	8,  // 38: mailbox.v1.ExportProfileDataResponse.drafts:type_name -> mailbox.v1.MailboxDraft
-	18, // 39: mailbox.v1.MailboxService.StartConnection:input_type -> mailbox.v1.StartConnectionRequest
-	20, // 40: mailbox.v1.MailboxService.ListConnections:input_type -> mailbox.v1.ListConnectionsRequest
-	22, // 41: mailbox.v1.MailboxService.GetConnection:input_type -> mailbox.v1.GetConnectionRequest
-	24, // 42: mailbox.v1.MailboxService.PauseConnection:input_type -> mailbox.v1.PauseConnectionRequest
-	26, // 43: mailbox.v1.MailboxService.ResumeConnection:input_type -> mailbox.v1.ResumeConnectionRequest
-	28, // 44: mailbox.v1.MailboxService.DisconnectConnection:input_type -> mailbox.v1.DisconnectConnectionRequest
-	30, // 45: mailbox.v1.MailboxService.ListGrants:input_type -> mailbox.v1.ListGrantsRequest
-	32, // 46: mailbox.v1.MailboxService.RevokeGrant:input_type -> mailbox.v1.RevokeGrantRequest
-	34, // 47: mailbox.v1.MailboxService.ListMessages:input_type -> mailbox.v1.ListMessagesRequest
-	36, // 48: mailbox.v1.MailboxService.GetMessage:input_type -> mailbox.v1.GetMessageRequest
-	38, // 49: mailbox.v1.MailboxService.ListThreadMessages:input_type -> mailbox.v1.ListThreadMessagesRequest
-	40, // 50: mailbox.v1.MailboxService.ListEvents:input_type -> mailbox.v1.ListEventsRequest
-	42, // 51: mailbox.v1.MailboxService.IngestForwardingMessage:input_type -> mailbox.v1.IngestForwardingMessageRequest
-	9,  // 52: mailbox.v1.MailboxService.CreateDraft:input_type -> mailbox.v1.CreateDraftRequest
-	11, // 53: mailbox.v1.MailboxService.UpdateDraft:input_type -> mailbox.v1.UpdateDraftRequest
-	13, // 54: mailbox.v1.MailboxService.DeleteDraft:input_type -> mailbox.v1.DeleteDraftRequest
-	15, // 55: mailbox.v1.MailboxService.ListDrafts:input_type -> mailbox.v1.ListDraftsRequest
-	44, // 56: mailbox.v1.MailboxService.ExportProfileData:input_type -> mailbox.v1.ExportProfileDataRequest
-	46, // 57: mailbox.v1.MailboxService.DeleteProfileData:input_type -> mailbox.v1.DeleteProfileDataRequest
-	48, // 58: mailbox.v1.MailboxSyncService.RunSync:input_type -> mailbox.v1.RunSyncRequest
-	19, // 59: mailbox.v1.MailboxService.StartConnection:output_type -> mailbox.v1.StartConnectionResponse
-	21, // 60: mailbox.v1.MailboxService.ListConnections:output_type -> mailbox.v1.ListConnectionsResponse
-	23, // 61: mailbox.v1.MailboxService.GetConnection:output_type -> mailbox.v1.GetConnectionResponse
-	25, // 62: mailbox.v1.MailboxService.PauseConnection:output_type -> mailbox.v1.PauseConnectionResponse
-	27, // 63: mailbox.v1.MailboxService.ResumeConnection:output_type -> mailbox.v1.ResumeConnectionResponse
-	29, // 64: mailbox.v1.MailboxService.DisconnectConnection:output_type -> mailbox.v1.DisconnectConnectionResponse
-	31, // 65: mailbox.v1.MailboxService.ListGrants:output_type -> mailbox.v1.ListGrantsResponse
-	33, // 66: mailbox.v1.MailboxService.RevokeGrant:output_type -> mailbox.v1.RevokeGrantResponse
-	35, // 67: mailbox.v1.MailboxService.ListMessages:output_type -> mailbox.v1.ListMessagesResponse
-	37, // 68: mailbox.v1.MailboxService.GetMessage:output_type -> mailbox.v1.GetMessageResponse
-	39, // 69: mailbox.v1.MailboxService.ListThreadMessages:output_type -> mailbox.v1.ListThreadMessagesResponse
-	41, // 70: mailbox.v1.MailboxService.ListEvents:output_type -> mailbox.v1.ListEventsResponse
-	43, // 71: mailbox.v1.MailboxService.IngestForwardingMessage:output_type -> mailbox.v1.IngestForwardingMessageResponse
-	10, // 72: mailbox.v1.MailboxService.CreateDraft:output_type -> mailbox.v1.CreateDraftResponse
-	12, // 73: mailbox.v1.MailboxService.UpdateDraft:output_type -> mailbox.v1.UpdateDraftResponse
-	14, // 74: mailbox.v1.MailboxService.DeleteDraft:output_type -> mailbox.v1.DeleteDraftResponse
-	16, // 75: mailbox.v1.MailboxService.ListDrafts:output_type -> mailbox.v1.ListDraftsResponse
-	45, // 76: mailbox.v1.MailboxService.ExportProfileData:output_type -> mailbox.v1.ExportProfileDataResponse
-	47, // 77: mailbox.v1.MailboxService.DeleteProfileData:output_type -> mailbox.v1.DeleteProfileDataResponse
-	49, // 78: mailbox.v1.MailboxSyncService.RunSync:output_type -> mailbox.v1.RunSyncResponse
-	59, // [59:79] is the sub-list for method output_type
-	39, // [39:59] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	55, // 5: mailbox.v1.MailboxConnection.last_sync_at:type_name -> google.protobuf.Timestamp
+	55, // 6: mailbox.v1.MailboxConnection.created_at:type_name -> google.protobuf.Timestamp
+	55, // 7: mailbox.v1.MailboxConnection.updated_at:type_name -> google.protobuf.Timestamp
+	7,  // 8: mailbox.v1.MailboxConnection.imap:type_name -> mailbox.v1.ImapConnectionInfo
+	3,  // 9: mailbox.v1.MailboxMessage.direction:type_name -> mailbox.v1.MessageDirection
+	55, // 10: mailbox.v1.MailboxMessage.received_at:type_name -> google.protobuf.Timestamp
+	55, // 11: mailbox.v1.MailboxMessage.updated_at:type_name -> google.protobuf.Timestamp
+	55, // 12: mailbox.v1.MailboxDraft.created_at:type_name -> google.protobuf.Timestamp
+	55, // 13: mailbox.v1.MailboxDraft.updated_at:type_name -> google.protobuf.Timestamp
+	9,  // 14: mailbox.v1.CreateDraftResponse.draft:type_name -> mailbox.v1.MailboxDraft
+	9,  // 15: mailbox.v1.UpdateDraftResponse.draft:type_name -> mailbox.v1.MailboxDraft
+	9,  // 16: mailbox.v1.ListDraftsResponse.drafts:type_name -> mailbox.v1.MailboxDraft
+	4,  // 17: mailbox.v1.MailboxEvent.type:type_name -> mailbox.v1.EventType
+	55, // 18: mailbox.v1.MailboxEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	56, // 19: mailbox.v1.MailboxEvent.data:type_name -> google.protobuf.Struct
+	0,  // 20: mailbox.v1.StartConnectionRequest.provider:type_name -> mailbox.v1.Provider
+	55, // 21: mailbox.v1.StartConnectionResponse.expires_at:type_name -> google.protobuf.Timestamp
+	6,  // 22: mailbox.v1.ConnectImapResponse.connection:type_name -> mailbox.v1.MailboxConnection
+	5,  // 23: mailbox.v1.ConnectImapResponse.grant:type_name -> mailbox.v1.MailboxGrant
+	6,  // 24: mailbox.v1.UpdateImapCredentialsResponse.connection:type_name -> mailbox.v1.MailboxConnection
+	6,  // 25: mailbox.v1.ListConnectionsResponse.connections:type_name -> mailbox.v1.MailboxConnection
+	6,  // 26: mailbox.v1.GetConnectionResponse.connection:type_name -> mailbox.v1.MailboxConnection
+	6,  // 27: mailbox.v1.PauseConnectionResponse.connection:type_name -> mailbox.v1.MailboxConnection
+	6,  // 28: mailbox.v1.ResumeConnectionResponse.connection:type_name -> mailbox.v1.MailboxConnection
+	6,  // 29: mailbox.v1.DisconnectConnectionResponse.connection:type_name -> mailbox.v1.MailboxConnection
+	5,  // 30: mailbox.v1.ListGrantsResponse.grants:type_name -> mailbox.v1.MailboxGrant
+	5,  // 31: mailbox.v1.RevokeGrantResponse.grant:type_name -> mailbox.v1.MailboxGrant
+	8,  // 32: mailbox.v1.ListMessagesResponse.messages:type_name -> mailbox.v1.MailboxMessage
+	8,  // 33: mailbox.v1.GetMessageResponse.message:type_name -> mailbox.v1.MailboxMessage
+	8,  // 34: mailbox.v1.ListThreadMessagesResponse.messages:type_name -> mailbox.v1.MailboxMessage
+	18, // 35: mailbox.v1.ListEventsResponse.events:type_name -> mailbox.v1.MailboxEvent
+	55, // 36: mailbox.v1.IngestForwardingMessageRequest.received_at:type_name -> google.protobuf.Timestamp
+	8,  // 37: mailbox.v1.IngestForwardingMessageResponse.message:type_name -> mailbox.v1.MailboxMessage
+	6,  // 38: mailbox.v1.ExportProfileDataResponse.connections:type_name -> mailbox.v1.MailboxConnection
+	5,  // 39: mailbox.v1.ExportProfileDataResponse.grants:type_name -> mailbox.v1.MailboxGrant
+	8,  // 40: mailbox.v1.ExportProfileDataResponse.messages:type_name -> mailbox.v1.MailboxMessage
+	18, // 41: mailbox.v1.ExportProfileDataResponse.events:type_name -> mailbox.v1.MailboxEvent
+	9,  // 42: mailbox.v1.ExportProfileDataResponse.drafts:type_name -> mailbox.v1.MailboxDraft
+	19, // 43: mailbox.v1.MailboxService.StartConnection:input_type -> mailbox.v1.StartConnectionRequest
+	21, // 44: mailbox.v1.MailboxService.ConnectImap:input_type -> mailbox.v1.ConnectImapRequest
+	23, // 45: mailbox.v1.MailboxService.UpdateImapCredentials:input_type -> mailbox.v1.UpdateImapCredentialsRequest
+	25, // 46: mailbox.v1.MailboxService.ListConnections:input_type -> mailbox.v1.ListConnectionsRequest
+	27, // 47: mailbox.v1.MailboxService.GetConnection:input_type -> mailbox.v1.GetConnectionRequest
+	29, // 48: mailbox.v1.MailboxService.PauseConnection:input_type -> mailbox.v1.PauseConnectionRequest
+	31, // 49: mailbox.v1.MailboxService.ResumeConnection:input_type -> mailbox.v1.ResumeConnectionRequest
+	33, // 50: mailbox.v1.MailboxService.DisconnectConnection:input_type -> mailbox.v1.DisconnectConnectionRequest
+	35, // 51: mailbox.v1.MailboxService.ListGrants:input_type -> mailbox.v1.ListGrantsRequest
+	37, // 52: mailbox.v1.MailboxService.RevokeGrant:input_type -> mailbox.v1.RevokeGrantRequest
+	39, // 53: mailbox.v1.MailboxService.ListMessages:input_type -> mailbox.v1.ListMessagesRequest
+	41, // 54: mailbox.v1.MailboxService.GetMessage:input_type -> mailbox.v1.GetMessageRequest
+	43, // 55: mailbox.v1.MailboxService.ListThreadMessages:input_type -> mailbox.v1.ListThreadMessagesRequest
+	45, // 56: mailbox.v1.MailboxService.ListEvents:input_type -> mailbox.v1.ListEventsRequest
+	47, // 57: mailbox.v1.MailboxService.IngestForwardingMessage:input_type -> mailbox.v1.IngestForwardingMessageRequest
+	10, // 58: mailbox.v1.MailboxService.CreateDraft:input_type -> mailbox.v1.CreateDraftRequest
+	12, // 59: mailbox.v1.MailboxService.UpdateDraft:input_type -> mailbox.v1.UpdateDraftRequest
+	14, // 60: mailbox.v1.MailboxService.DeleteDraft:input_type -> mailbox.v1.DeleteDraftRequest
+	16, // 61: mailbox.v1.MailboxService.ListDrafts:input_type -> mailbox.v1.ListDraftsRequest
+	49, // 62: mailbox.v1.MailboxService.ExportProfileData:input_type -> mailbox.v1.ExportProfileDataRequest
+	51, // 63: mailbox.v1.MailboxService.DeleteProfileData:input_type -> mailbox.v1.DeleteProfileDataRequest
+	53, // 64: mailbox.v1.MailboxSyncService.RunSync:input_type -> mailbox.v1.RunSyncRequest
+	20, // 65: mailbox.v1.MailboxService.StartConnection:output_type -> mailbox.v1.StartConnectionResponse
+	22, // 66: mailbox.v1.MailboxService.ConnectImap:output_type -> mailbox.v1.ConnectImapResponse
+	24, // 67: mailbox.v1.MailboxService.UpdateImapCredentials:output_type -> mailbox.v1.UpdateImapCredentialsResponse
+	26, // 68: mailbox.v1.MailboxService.ListConnections:output_type -> mailbox.v1.ListConnectionsResponse
+	28, // 69: mailbox.v1.MailboxService.GetConnection:output_type -> mailbox.v1.GetConnectionResponse
+	30, // 70: mailbox.v1.MailboxService.PauseConnection:output_type -> mailbox.v1.PauseConnectionResponse
+	32, // 71: mailbox.v1.MailboxService.ResumeConnection:output_type -> mailbox.v1.ResumeConnectionResponse
+	34, // 72: mailbox.v1.MailboxService.DisconnectConnection:output_type -> mailbox.v1.DisconnectConnectionResponse
+	36, // 73: mailbox.v1.MailboxService.ListGrants:output_type -> mailbox.v1.ListGrantsResponse
+	38, // 74: mailbox.v1.MailboxService.RevokeGrant:output_type -> mailbox.v1.RevokeGrantResponse
+	40, // 75: mailbox.v1.MailboxService.ListMessages:output_type -> mailbox.v1.ListMessagesResponse
+	42, // 76: mailbox.v1.MailboxService.GetMessage:output_type -> mailbox.v1.GetMessageResponse
+	44, // 77: mailbox.v1.MailboxService.ListThreadMessages:output_type -> mailbox.v1.ListThreadMessagesResponse
+	46, // 78: mailbox.v1.MailboxService.ListEvents:output_type -> mailbox.v1.ListEventsResponse
+	48, // 79: mailbox.v1.MailboxService.IngestForwardingMessage:output_type -> mailbox.v1.IngestForwardingMessageResponse
+	11, // 80: mailbox.v1.MailboxService.CreateDraft:output_type -> mailbox.v1.CreateDraftResponse
+	13, // 81: mailbox.v1.MailboxService.UpdateDraft:output_type -> mailbox.v1.UpdateDraftResponse
+	15, // 82: mailbox.v1.MailboxService.DeleteDraft:output_type -> mailbox.v1.DeleteDraftResponse
+	17, // 83: mailbox.v1.MailboxService.ListDrafts:output_type -> mailbox.v1.ListDraftsResponse
+	50, // 84: mailbox.v1.MailboxService.ExportProfileData:output_type -> mailbox.v1.ExportProfileDataResponse
+	52, // 85: mailbox.v1.MailboxService.DeleteProfileData:output_type -> mailbox.v1.DeleteProfileDataResponse
+	54, // 86: mailbox.v1.MailboxSyncService.RunSync:output_type -> mailbox.v1.RunSyncResponse
+	65, // [65:87] is the sub-list for method output_type
+	43, // [43:65] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_mailbox_v1_mailbox_proto_init() }
@@ -3790,7 +4385,7 @@ func file_mailbox_v1_mailbox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mailbox_v1_mailbox_proto_rawDesc), len(file_mailbox_v1_mailbox_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   45,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

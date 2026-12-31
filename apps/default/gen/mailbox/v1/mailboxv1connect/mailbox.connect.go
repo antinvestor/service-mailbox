@@ -29,6 +29,11 @@ const (
 	// MailboxServiceStartConnectionProcedure is the procedure name of the MailboxService's
 	// StartConnection RPC.
 	MailboxServiceStartConnectionProcedure = "/mailbox.v1.MailboxService/StartConnection"
+	// MailboxServiceConnectImapProcedure is the procedure name of the MailboxService's ConnectImap RPC.
+	MailboxServiceConnectImapProcedure = "/mailbox.v1.MailboxService/ConnectImap"
+	// MailboxServiceUpdateImapCredentialsProcedure is the procedure name of the MailboxService's
+	// UpdateImapCredentials RPC.
+	MailboxServiceUpdateImapCredentialsProcedure = "/mailbox.v1.MailboxService/UpdateImapCredentials"
 	// MailboxServiceListConnectionsProcedure is the procedure name of the MailboxService's
 	// ListConnections RPC.
 	MailboxServiceListConnectionsProcedure = "/mailbox.v1.MailboxService/ListConnections"
@@ -85,6 +90,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxService").Methods().ByName("StartConnection"),
 			Procedure:  MailboxServiceStartConnectionProcedure,
+		}
+	})
+	mailboxServiceConnectImapSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxService").Methods().ByName("ConnectImap"),
+			Procedure:  MailboxServiceConnectImapProcedure,
+		}
+	})
+	mailboxServiceUpdateImapCredentialsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_mailbox_v1_mailbox_proto.Services().ByName("MailboxService").Methods().ByName("UpdateImapCredentials"),
+			Procedure:  MailboxServiceUpdateImapCredentialsProcedure,
 		}
 	})
 	mailboxServiceListConnectionsSpec = sync.OnceValue(func() connect.Spec {
@@ -218,6 +237,8 @@ var (
 // MailboxServiceClient is a client for the mailbox.v1.MailboxService service.
 type MailboxServiceClient interface {
 	StartConnection(context.Context, *v1.StartConnectionRequest) (*v1.StartConnectionResponse, error)
+	ConnectImap(context.Context, *v1.ConnectImapRequest) (*v1.ConnectImapResponse, error)
+	UpdateImapCredentials(context.Context, *v1.UpdateImapCredentialsRequest) (*v1.UpdateImapCredentialsResponse, error)
 	ListConnections(context.Context, *v1.ListConnectionsRequest) (*v1.ListConnectionsResponse, error)
 	GetConnection(context.Context, *v1.GetConnectionRequest) (*v1.GetConnectionResponse, error)
 	PauseConnection(context.Context, *v1.PauseConnectionRequest) (*v1.PauseConnectionResponse, error)
@@ -247,6 +268,8 @@ func NewMailboxServiceClient(client *connect.Client) MailboxServiceClient {
 // MailboxServiceHandler is an implementation of the mailbox.v1.MailboxService service.
 type MailboxServiceHandler interface {
 	StartConnection(context.Context, *v1.StartConnectionRequest) (*v1.StartConnectionResponse, error)
+	ConnectImap(context.Context, *v1.ConnectImapRequest) (*v1.ConnectImapResponse, error)
+	UpdateImapCredentials(context.Context, *v1.UpdateImapCredentialsRequest) (*v1.UpdateImapCredentialsResponse, error)
 	ListConnections(context.Context, *v1.ListConnectionsRequest) (*v1.ListConnectionsResponse, error)
 	GetConnection(context.Context, *v1.GetConnectionRequest) (*v1.GetConnectionResponse, error)
 	PauseConnection(context.Context, *v1.PauseConnectionRequest) (*v1.PauseConnectionResponse, error)
@@ -273,6 +296,8 @@ func RegisterMailboxServiceHandler(server *connect.Server, svc MailboxServiceHan
 	adapter := mailboxServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: mailboxServiceStartConnectionSpec(), Handler: adapter.startConnection},
+		connect.Method{Spec: mailboxServiceConnectImapSpec(), Handler: adapter.connectImap},
+		connect.Method{Spec: mailboxServiceUpdateImapCredentialsSpec(), Handler: adapter.updateImapCredentials},
 		connect.Method{Spec: mailboxServiceListConnectionsSpec(), Handler: adapter.listConnections},
 		connect.Method{Spec: mailboxServiceGetConnectionSpec(), Handler: adapter.getConnection},
 		connect.Method{Spec: mailboxServicePauseConnectionSpec(), Handler: adapter.pauseConnection},
@@ -299,6 +324,14 @@ type UnimplementedMailboxServiceHandler struct{}
 
 func (UnimplementedMailboxServiceHandler) StartConnection(context.Context, *v1.StartConnectionRequest) (*v1.StartConnectionResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "mailbox.v1.MailboxService.StartConnection is not implemented")
+}
+
+func (UnimplementedMailboxServiceHandler) ConnectImap(context.Context, *v1.ConnectImapRequest) (*v1.ConnectImapResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mailbox.v1.MailboxService.ConnectImap is not implemented")
+}
+
+func (UnimplementedMailboxServiceHandler) UpdateImapCredentials(context.Context, *v1.UpdateImapCredentialsRequest) (*v1.UpdateImapCredentialsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "mailbox.v1.MailboxService.UpdateImapCredentials is not implemented")
 }
 
 func (UnimplementedMailboxServiceHandler) ListConnections(context.Context, *v1.ListConnectionsRequest) (*v1.ListConnectionsResponse, error) {
@@ -380,6 +413,22 @@ type mailboxServiceClient struct {
 func (c *mailboxServiceClient) StartConnection(ctx context.Context, req *v1.StartConnectionRequest) (*v1.StartConnectionResponse, error) {
 	var res v1.StartConnectionResponse
 	if err := c.client.CallUnary(ctx, mailboxServiceStartConnectionSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mailboxServiceClient) ConnectImap(ctx context.Context, req *v1.ConnectImapRequest) (*v1.ConnectImapResponse, error) {
+	var res v1.ConnectImapResponse
+	if err := c.client.CallUnary(ctx, mailboxServiceConnectImapSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mailboxServiceClient) UpdateImapCredentials(ctx context.Context, req *v1.UpdateImapCredentialsRequest) (*v1.UpdateImapCredentialsResponse, error) {
+	var res v1.UpdateImapCredentialsResponse
+	if err := c.client.CallUnary(ctx, mailboxServiceUpdateImapCredentialsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -537,6 +586,30 @@ func (h mailboxServiceHandler) startConnection(ctx context.Context, _ connect.Sp
 		return err
 	}
 	res, err := h.svc.StartConnection(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mailboxServiceHandler) connectImap(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ConnectImapRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ConnectImap(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mailboxServiceHandler) updateImapCredentials(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateImapCredentialsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateImapCredentials(ctx, &req)
 	if err != nil {
 		return err
 	}

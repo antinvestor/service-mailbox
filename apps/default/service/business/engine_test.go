@@ -2,11 +2,13 @@
 package business_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -14,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapserver"
+	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pitabwire/frame/v3"
 	fconfig "github.com/pitabwire/frame/v3/config"
@@ -799,6 +804,172 @@ func (s *EngineSuite) TestRunSyncRefreshAndErrors() {
 // Keep the suite wiring check simple: this test is never run because the
 // suite is registered above; it exists only to catch accidental duplicate
 // Test functions if the file is edited later.
+
+type engineTestLiteral struct{ *bytes.Reader }
+
+func (l engineTestLiteral) Size() int64 { return int64(l.Len()) }
+
+func startEngineIMAPServer(t *testing.T, username, password string) (string, int, *imapmemserver.User, *imapmemserver.Server) {
+	t.Helper()
+	memServer := imapmemserver.New()
+	user := imapmemserver.NewUser(username, password)
+	require.NoError(t, user.Create("INBOX", nil))
+	require.NoError(t, user.Create("Drafts", nil))
+	memServer.AddUser(user)
+	srv := imapserver.New(&imapserver.Options{
+		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return memServer.NewSession(), nil, nil
+		},
+		InsecureAuth: true,
+		Caps: imap.CapSet{
+			imap.CapIMAP4rev1: {},
+			imap.CapIMAP4rev2: {},
+			imap.CapUIDPlus:   {},
+		},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+	t.Cleanup(func() { _ = srv.Close() })
+	addr := ln.Addr().(*net.TCPAddr)
+	return addr.IP.String(), addr.Port, user, memServer
+}
+
+func (s *EngineSuite) TestIMAPConnectionCredentialLifecycle() {
+	ctx := context.Background()
+	host, port, user, memServer := startEngineIMAPServer(s.T(), "candidate@example.com", "app-password")
+	seed := "From: Recruiter <Recruiter@Employer.Test>\r\n" +
+		"To: candidate@example.com\r\n" +
+		"Subject: Interview invite\r\n" +
+		"Message-ID: <orig-imap@employer.test>\r\n" +
+		"Date: Wed, 30 Dec 2026 09:00:00 +0000\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" +
+		"Hello from IMAP"
+	_, err := user.Append("INBOX", engineTestLiteral{bytes.NewReader([]byte(seed))}, &imap.AppendOptions{
+		Time: s.clock.Add(-time.Hour),
+	})
+	require.NoError(s.T(), err)
+
+	emitter := &fakeEmitter{}
+	engine := s.newEngine(map[string]providers.Provider{models.ProviderImap: providers.NewIMAP()}, emitter)
+	engine.Config.AllowedImapHosts = []string{"127.0.0.1"}
+
+	_, _, err = engine.ConnectImap(ctx, s.serviceActor("svc-cv"), business.ConnectImapInput{
+		ProfileID: "user-imap", Consumer: "stawi-cv", Purpose: "application updates",
+		IMAPHost: "blocked.example.com", Username: "candidate@example.com",
+		Password: "app-password", EmailAddress: "candidate@example.com",
+	})
+	require.ErrorIs(s.T(), err, business.ErrInvalid)
+
+	conn, grant, err := engine.ConnectImap(ctx, s.serviceActor("svc-cv"), business.ConnectImapInput{
+		ProfileID: "user-imap", Consumer: "stawi-cv", Purpose: "application updates",
+		Scopes:   []string{business.ScopeConnectionsRead, business.ScopeMessagesRead, business.ScopeEventsConsume, business.ScopeDraftsWrite},
+		IMAPHost: host, IMAPPort: port, IMAPTLSMode: "none",
+		Username: "candidate@example.com", Password: "app-password", EmailAddress: "candidate@example.com",
+		BackfillWindowDays: 30,
+	})
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.ProviderImap, conn.Provider)
+	require.Equal(s.T(), "candidate@example.com", conn.Address)
+	require.Equal(s.T(), models.StatusActive, conn.Status)
+	require.Equal(s.T(), models.StatusActive, grant.Status)
+	require.Equal(s.T(), "svc-cv", grant.OwnerSubject)
+	require.Equal(s.T(), []string{"imap.read", "imap.draft"}, decodeAddresses(conn.ProviderScopes))
+	require.NotContains(s.T(), conn.AccessTokenCipher, "app-password")
+	require.Empty(s.T(), conn.RefreshTokenCipher)
+	require.Nil(s.T(), conn.TokenExpiresAt)
+	decrypted, err := engine.Crypto.Decrypt(conn.AccessTokenCipher)
+	require.NoError(s.T(), err)
+	var storedCreds providers.ImapCredentials
+	require.NoError(s.T(), json.Unmarshal([]byte(decrypted), &storedCreds))
+	require.Equal(s.T(), "app-password", storedCreds.Password)
+	require.Len(s.T(), emitter.snapshot(), 1, "new connection emits connected once")
+
+	// Export never carries credentials.
+	export, err := engine.ExportProfileData(ctx, s.actor("user-imap"), "user-imap")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), export.Connections, 1)
+	require.Empty(s.T(), export.Connections[0].AccessTokenCipher)
+	require.Empty(s.T(), export.Connections[0].RefreshTokenCipher)
+
+	// Sync and body fetch work through the generic adapter.
+	summary, err := engine.RunSync(ctx, conn.ID, 0)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), int32(1), summary.MessagesAdded)
+	page, err := engine.ListMessages(ctx, s.serviceActor("svc-cv"), "user-imap", nil, 10, "")
+	require.NoError(s.T(), err)
+	require.Len(s.T(), page.Messages, 1)
+	_, body, err := engine.GetMessage(ctx, s.serviceActor("svc-cv"), page.Messages[0].ID, true)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "Hello from IMAP", strings.TrimSpace(body))
+
+	// Draft creation uses IMAP Drafts and reply headers, never sends.
+	draft, _, err := engine.CreateDraft(ctx, s.serviceActor("svc-cv"), business.CreateDraftInput{
+		ConnectionID: conn.ID, InReplyToMessageID: page.Messages[0].ID,
+		BodyText: "Thanks, Tuesday works.", IdempotencyKey: "imap-reply-1",
+	})
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "Re: Interview invite", draft.Draft.Subject)
+	require.True(s.T(), strings.HasPrefix(draft.Draft.ProviderDraftID, "<"))
+	require.Equal(s.T(), "orig-imap@employer.test", draft.Draft.ThreadID)
+
+	// Bad rotation is rejected without replacing credentials.
+	_, err = engine.UpdateImapCredentials(ctx, s.actor("user-imap"), business.UpdateImapCredentialsInput{
+		ConnectionID: conn.ID, Password: "wrong-password",
+	})
+	require.ErrorIs(s.T(), err, business.ErrProvider)
+	stored, err := engine.Store.Connection(business.SystemScope(ctx, "test read"), conn.ID)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), conn.AccessTokenCipher, stored.AccessTokenCipher)
+
+	// Rotating the app password re-encrypts and verifies against the server.
+	rotatedServerUser := imapmemserver.NewUser("candidate@example.com", "rotated-password")
+	require.NoError(s.T(), rotatedServerUser.Create("INBOX", nil))
+	require.NoError(s.T(), rotatedServerUser.Create("Drafts", nil))
+	memServer.AddUser(rotatedServerUser)
+	rotated, err := engine.UpdateImapCredentials(ctx, s.actor("user-imap"), business.UpdateImapCredentialsInput{
+		ConnectionID: conn.ID, Password: "rotated-password",
+	})
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), models.StatusActive, rotated.Status)
+	rotatedRaw, err := engine.Crypto.Decrypt(rotated.AccessTokenCipher)
+	require.NoError(s.T(), err)
+	require.NotContains(s.T(), rotatedRaw, "app-password")
+	var rotatedCreds providers.ImapCredentials
+	require.NoError(s.T(), json.Unmarshal([]byte(rotatedRaw), &rotatedCreds))
+	require.Equal(s.T(), "rotated-password", rotatedCreds.Password)
+
+	// Other users cannot rotate these credentials.
+	_, err = engine.UpdateImapCredentials(ctx, s.actor("other-user"), business.UpdateImapCredentialsInput{
+		ConnectionID: conn.ID, Password: "app-password",
+	})
+	require.ErrorIs(s.T(), err, business.ErrForbidden)
+
+	// Reconnecting the same address in read-only mode reuses the connection and
+	// narrows the provider scopes back to read-only; no duplicate row is made.
+	reconnected, _, err := engine.ConnectImap(ctx, s.serviceActor("svc-cv"), business.ConnectImapInput{
+		ProfileID: "user-imap", Consumer: "stawi-cv", Purpose: "application updates",
+		Scopes:   []string{business.ScopeConnectionsRead, business.ScopeMessagesRead, business.ScopeEventsConsume},
+		IMAPHost: host, IMAPPort: port, IMAPTLSMode: "none",
+		Username: "candidate@example.com", Password: "rotated-password", EmailAddress: "candidate@example.com",
+	})
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), conn.ID, reconnected.ID)
+	require.Equal(s.T(), []string{"imap.read"}, decodeAddresses(reconnected.ProviderScopes))
+	allConns, err := engine.ListConnections(ctx, s.actor("user-imap"), "", true)
+	require.NoError(s.T(), err)
+	require.Len(s.T(), allConns, 1)
+
+	// Disconnect clears the encrypted credential blob.
+	_, err = engine.DisconnectConnection(ctx, s.actor("user-imap"), conn.ID)
+	require.NoError(s.T(), err)
+	disconnected, err := engine.Store.Connection(business.SystemScope(ctx, "test read"), conn.ID)
+	require.NoError(s.T(), err)
+	require.Empty(s.T(), disconnected.AccessTokenCipher)
+}
+
 func (s *EngineSuite) TestSuiteIsWired() {
 	require.NotNil(s.T(), s.store)
 }

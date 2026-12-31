@@ -81,6 +81,8 @@ func protoProvider(name string) mailboxv1.Provider {
 		return mailboxv1.Provider_PROVIDER_MICROSOFT
 	case models.ProviderForwarding:
 		return mailboxv1.Provider_PROVIDER_FORWARDING
+	case models.ProviderImap:
+		return mailboxv1.Provider_PROVIDER_IMAP
 	default:
 		return mailboxv1.Provider_PROVIDER_UNSPECIFIED
 	}
@@ -94,6 +96,8 @@ func providerName(p mailboxv1.Provider) string {
 		return models.ProviderMicrosoft
 	case mailboxv1.Provider_PROVIDER_FORWARDING:
 		return models.ProviderForwarding
+	case mailboxv1.Provider_PROVIDER_IMAP:
+		return models.ProviderImap
 	default:
 		return ""
 	}
@@ -184,11 +188,11 @@ func decodeStringList(raw string) []string {
 	return out
 }
 
-func connectionToProto(row *models.Connection) *mailboxv1.MailboxConnection {
+func (s *Server) connectionToProto(row *models.Connection) *mailboxv1.MailboxConnection {
 	if row == nil {
 		return nil
 	}
-	return &mailboxv1.MailboxConnection{
+	out := &mailboxv1.MailboxConnection{
 		Id:                 row.ID,
 		ProfileId:          row.ProfileID,
 		Provider:           protoProvider(row.Provider),
@@ -202,6 +206,22 @@ func connectionToProto(row *models.Connection) *mailboxv1.MailboxConnection {
 		UpdatedAt:          protoTS(row.ModifiedAt),
 		Verified:           row.VerifiedAt != nil,
 	}
+	if s != nil && s.Engine != nil {
+		if settings := s.Engine.ImapSettings(row); settings != nil {
+			out.Imap = &mailboxv1.ImapConnectionInfo{
+				ImapHost:       settings.IMAPHost,
+				ImapPort:       int32(settings.IMAPPort),
+				ImapTlsMode:    settings.IMAPTLSMode,
+				Username:       settings.Username,
+				SmtpHost:       settings.SMTPHost,
+				SmtpPort:       int32(settings.SMTPPort),
+				SmtpTlsMode:    settings.SMTPTLSMode,
+				SmtpUsername:   settings.SMTPUsername,
+				SmtpConfigured: settings.SMTPHost != "",
+			}
+		}
+	}
+	return out
 }
 
 func grantToProto(row *models.Grant) *mailboxv1.MailboxGrant {
@@ -320,6 +340,63 @@ func (s *Server) StartConnection(ctx context.Context, req *mailboxv1.StartConnec
 	}, nil
 }
 
+func (s *Server) ConnectImap(ctx context.Context, req *mailboxv1.ConnectImapRequest) (*mailboxv1.ConnectImapResponse, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conn, grant, err := s.Engine.ConnectImap(ctx, actor, business.ConnectImapInput{
+		ProfileID:          req.GetProfileId(),
+		Consumer:           req.GetConsumer(),
+		Purpose:            req.GetPurpose(),
+		Scopes:             req.GetScopes(),
+		BackfillWindowDays: int(req.GetBackfillWindowDays()),
+		IMAPHost:           req.GetImapHost(),
+		IMAPPort:           int(req.GetImapPort()),
+		IMAPTLSMode:        req.GetImapTlsMode(),
+		Username:           req.GetUsername(),
+		Password:           req.GetPassword(),
+		EmailAddress:       req.GetEmailAddress(),
+		SMTPHost:           req.GetSmtpHost(),
+		SMTPPort:           int(req.GetSmtpPort()),
+		SMTPTLSMode:        req.GetSmtpTlsMode(),
+		SMTPUsername:       req.GetSmtpUsername(),
+		SMTPPassword:       req.GetSmtpPassword(),
+	})
+	if err != nil {
+		return nil, rpcErr(ctx, err)
+	}
+	return &mailboxv1.ConnectImapResponse{
+		Connection: s.connectionToProto(conn),
+		Grant:      grantToProto(grant),
+	}, nil
+}
+
+func (s *Server) UpdateImapCredentials(ctx context.Context, req *mailboxv1.UpdateImapCredentialsRequest) (*mailboxv1.UpdateImapCredentialsResponse, error) {
+	actor, err := actorFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := s.Engine.UpdateImapCredentials(ctx, actor, business.UpdateImapCredentialsInput{
+		ConnectionID: req.GetConnectionId(),
+		IMAPHost:     req.GetImapHost(),
+		IMAPPort:     int(req.GetImapPort()),
+		IMAPTLSMode:  req.GetImapTlsMode(),
+		Username:     req.GetUsername(),
+		Password:     req.GetPassword(),
+		EmailAddress: req.GetEmailAddress(),
+		SMTPHost:     req.GetSmtpHost(),
+		SMTPPort:     int(req.GetSmtpPort()),
+		SMTPTLSMode:  req.GetSmtpTlsMode(),
+		SMTPUsername: req.GetSmtpUsername(),
+		SMTPPassword: req.GetSmtpPassword(),
+	})
+	if err != nil {
+		return nil, rpcErr(ctx, err)
+	}
+	return &mailboxv1.UpdateImapCredentialsResponse{Connection: s.connectionToProto(conn)}, nil
+}
+
 func (s *Server) ListConnections(ctx context.Context, req *mailboxv1.ListConnectionsRequest) (*mailboxv1.ListConnectionsResponse, error) {
 	actor, err := actorFromContext(ctx)
 	if err != nil {
@@ -331,7 +408,7 @@ func (s *Server) ListConnections(ctx context.Context, req *mailboxv1.ListConnect
 	}
 	resp := &mailboxv1.ListConnectionsResponse{Connections: make([]*mailboxv1.MailboxConnection, 0, len(rows))}
 	for i := range rows {
-		resp.Connections = append(resp.Connections, connectionToProto(&rows[i]))
+		resp.Connections = append(resp.Connections, s.connectionToProto(&rows[i]))
 	}
 	return resp, nil
 }
@@ -345,7 +422,7 @@ func (s *Server) GetConnection(ctx context.Context, req *mailboxv1.GetConnection
 	if err != nil {
 		return nil, rpcErr(ctx, err)
 	}
-	return &mailboxv1.GetConnectionResponse{Connection: connectionToProto(row)}, nil
+	return &mailboxv1.GetConnectionResponse{Connection: s.connectionToProto(row)}, nil
 }
 
 func (s *Server) PauseConnection(ctx context.Context, req *mailboxv1.PauseConnectionRequest) (*mailboxv1.PauseConnectionResponse, error) {
@@ -357,7 +434,7 @@ func (s *Server) PauseConnection(ctx context.Context, req *mailboxv1.PauseConnec
 	if err != nil {
 		return nil, rpcErr(ctx, err)
 	}
-	return &mailboxv1.PauseConnectionResponse{Connection: connectionToProto(row)}, nil
+	return &mailboxv1.PauseConnectionResponse{Connection: s.connectionToProto(row)}, nil
 }
 
 func (s *Server) ResumeConnection(ctx context.Context, req *mailboxv1.ResumeConnectionRequest) (*mailboxv1.ResumeConnectionResponse, error) {
@@ -369,7 +446,7 @@ func (s *Server) ResumeConnection(ctx context.Context, req *mailboxv1.ResumeConn
 	if err != nil {
 		return nil, rpcErr(ctx, err)
 	}
-	return &mailboxv1.ResumeConnectionResponse{Connection: connectionToProto(row)}, nil
+	return &mailboxv1.ResumeConnectionResponse{Connection: s.connectionToProto(row)}, nil
 }
 
 func (s *Server) DisconnectConnection(ctx context.Context, req *mailboxv1.DisconnectConnectionRequest) (*mailboxv1.DisconnectConnectionResponse, error) {
@@ -381,7 +458,7 @@ func (s *Server) DisconnectConnection(ctx context.Context, req *mailboxv1.Discon
 	if err != nil {
 		return nil, rpcErr(ctx, err)
 	}
-	return &mailboxv1.DisconnectConnectionResponse{Connection: connectionToProto(row)}, nil
+	return &mailboxv1.DisconnectConnectionResponse{Connection: s.connectionToProto(row)}, nil
 }
 
 func (s *Server) ListGrants(ctx context.Context, req *mailboxv1.ListGrantsRequest) (*mailboxv1.ListGrantsResponse, error) {
@@ -589,7 +666,7 @@ func (s *Server) ExportProfileData(ctx context.Context, req *mailboxv1.ExportPro
 		Events:      make([]*mailboxv1.MailboxEvent, 0, len(export.Events)),
 	}
 	for i := range export.Connections {
-		resp.Connections = append(resp.Connections, connectionToProto(&export.Connections[i]))
+		resp.Connections = append(resp.Connections, s.connectionToProto(&export.Connections[i]))
 	}
 	for i := range export.Grants {
 		resp.Grants = append(resp.Grants, grantToProto(&export.Grants[i]))

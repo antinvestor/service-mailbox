@@ -11,6 +11,7 @@ const (
 	ProviderGmail      = "gmail"
 	ProviderMicrosoft  = "microsoft"
 	ProviderForwarding = "forwarding"
+	ProviderImap       = "imap"
 
 	StatusPending = "pending"
 	StatusActive  = "active"
