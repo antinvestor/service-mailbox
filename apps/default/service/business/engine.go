@@ -53,12 +53,13 @@ type Config struct {
 
 // Engine contains all mailbox business rules. It knows no consumer domain.
 type Engine struct {
-	Store     *repository.Store
-	Crypto    *Crypto
-	Providers map[string]providers.Provider
-	Emitter   Emitter
-	Now       func() time.Time
-	Config    Config
+	Store       *repository.Store
+	Crypto      *Crypto
+	Credentials CredentialStore
+	Providers   map[string]providers.Provider
+	Emitter     Emitter
+	Now         func() time.Time
+	Config      Config
 }
 
 func (e *Engine) now() time.Time {
@@ -538,7 +539,7 @@ func (e *Engine) verifyImapCredentials(
 	ctx context.Context,
 	prov providers.Provider,
 	creds *providers.ImapCredentials,
-) (string, []byte, error) {
+) (string, *providers.ImapCredentials, error) {
 	if err := creds.Validate(); err != nil {
 		return "", nil, fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 	}
@@ -561,17 +562,51 @@ func (e *Engine) verifyImapCredentials(
 		return "", nil, fmt.Errorf("%w: provider returned no address", ErrProvider)
 	}
 	creds.EmailAddress = address
-	raw, err = json.Marshal(creds)
+	return address, creds, nil
+}
+
+func encodeImapConfig(creds *providers.ImapCredentials) (string, error) {
+	raw, err := json.Marshal(creds.Public())
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	return address, raw, nil
+	return string(raw), nil
+}
+
+func encodeImapSecret(creds *providers.ImapCredentials) (string, error) {
+	raw, err := json.Marshal(creds.Secret())
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func decodeImapConfig(conn *models.Connection) (*providers.ImapPublicConfig, error) {
+	if conn == nil || strings.TrimSpace(conn.ImapConfig) == "" || strings.TrimSpace(conn.ImapConfig) == "{}" {
+		return nil, ErrCredentialNotFound
+	}
+	var config providers.ImapPublicConfig
+	if err := json.Unmarshal([]byte(conn.ImapConfig), &config); err != nil {
+		return nil, fmt.Errorf("invalid imap configuration")
+	}
+	return &config, nil
+}
+
+func decodeImapSecret(raw string) (providers.ImapSecret, error) {
+	var secret providers.ImapSecret
+	if strings.TrimSpace(raw) == "" {
+		return secret, ErrCredentialNotFound
+	}
+	if err := json.Unmarshal([]byte(raw), &secret); err != nil {
+		return secret, fmt.Errorf("invalid imap credentials")
+	}
+	return secret, nil
 }
 
 func (e *Engine) upsertImapConnection(
 	sys context.Context,
 	actor Actor,
-	profileID, address, providerScopesJSON, accessCipher string,
+	profileID, address, providerScopesJSON, imapConfig, secretJSON string,
 	backfill int,
 	now time.Time,
 ) (*models.Connection, bool, error) {
@@ -592,10 +627,14 @@ func (e *Engine) upsertImapConnection(
 			Status:             models.StatusActive,
 			ProviderScopes:     providerScopesJSON,
 			BackfillWindowDays: backfill,
-			AccessTokenCipher:  accessCipher,
+			ImapConfig:         imapConfig,
 			VerifiedAt:         &now,
 		}
+		if err := e.putCredential(sys, conn, secretJSON); err != nil {
+			return nil, false, err
+		}
 		if createErr := e.Store.CreateConnection(sys, conn); createErr != nil {
+			_ = e.deleteCredential(sys, conn)
 			if errors.Is(createErr, repository.ErrDuplicate) {
 				return nil, false, fmt.Errorf("%w: connection already exists", ErrConflict)
 			}
@@ -603,34 +642,42 @@ func (e *Engine) upsertImapConnection(
 		}
 		return conn, true, nil
 	}
+	oldSecret, oldSecretErr := e.loadCredential(sys, conn)
+	if err := e.putCredential(sys, conn, secretJSON); err != nil {
+		return nil, false, err
+	}
 	emitConnected := conn.Status != models.StatusActive
 	fields := map[string]any{
-		"access_token_cipher":  accessCipher,
-		"refresh_token_cipher": "",
-		"token_expires_at":     nil,
+		"imap_config":          imapConfig,
 		"provider_scopes":      providerScopesJSON,
 		"status":               models.StatusActive,
 		"last_error_code":      "",
 		"verified_at":          now,
+		"token_expires_at":     nil,
 		"backfill_window_days": backfill,
 	}
 	if updateErr := e.Store.UpdateConnection(sys, conn.ID, now, fields); updateErr != nil {
+		if oldSecretErr == nil {
+			_ = e.putCredential(sys, conn, oldSecret)
+		} else {
+			_ = e.deleteCredential(sys, conn)
+		}
 		return nil, false, updateErr
 	}
-	conn.AccessTokenCipher = accessCipher
-	conn.RefreshTokenCipher = ""
-	conn.TokenExpiresAt = nil
+	conn.ImapConfig = imapConfig
 	conn.ProviderScopes = providerScopesJSON
 	conn.Status = models.StatusActive
 	conn.LastErrorCode = ""
 	conn.VerifiedAt = &now
+	conn.TokenExpiresAt = nil
 	conn.BackfillWindowDays = backfill
 	conn.ModifiedAt = now
 	return conn, emitConnected, nil
 }
 
 // ConnectImap validates and verifies an app-password IMAP/SMTP mailbox, stores
-// the credentials encrypted as one write-only blob, and creates/updates the
+// the non-secret configuration on the connection and the write-only passwords
+// as a secret setting in the Settings Service, and creates/updates the
 // consumer grant. Reconnecting the same address reuses the connection.
 func (e *Engine) ConnectImap(ctx context.Context, actor Actor, in ConnectImapInput) (*models.Connection, *models.Grant, error) {
 	profileID, err := e.resolveProfile(actor, in.ProfileID)
@@ -672,18 +719,22 @@ func (e *Engine) ConnectImap(ctx context.Context, actor Actor, in ConnectImapInp
 		SMTPUsername: in.SMTPUsername,
 		SMTPPassword: in.SMTPPassword,
 	}
-	address, credsRaw, err := e.verifyImapCredentials(ctx, prov, creds)
+	address, creds, err := e.verifyImapCredentials(ctx, prov, creds)
 	if err != nil {
 		return nil, nil, err
 	}
-	accessCipher, err := e.Crypto.Encrypt(string(credsRaw))
+	imapConfig, err := encodeImapConfig(creds)
+	if err != nil {
+		return nil, nil, err
+	}
+	secretJSON, err := encodeImapSecret(creds)
 	if err != nil {
 		return nil, nil, err
 	}
 	now := e.now()
 	sys := e.sys(ctx, "connect imap mailbox")
 	conn, emitConnected, err := e.upsertImapConnection(
-		sys, actor, profileID, address, providerScopesJSON, accessCipher, backfill, now,
+		sys, actor, profileID, address, providerScopesJSON, imapConfig, secretJSON, backfill, now,
 	)
 	if err != nil {
 		return nil, nil, err
@@ -752,7 +803,7 @@ func mergeImapCredentials(creds *providers.ImapCredentials, in UpdateImapCredent
 
 // UpdateImapCredentials rotates IMAP/SMTP settings or passwords after verifying
 // the new login. Empty fields keep the existing values; passwords stay
-// write-only.
+// write-only in the Settings Service.
 func (e *Engine) UpdateImapCredentials(ctx context.Context, actor Actor, in UpdateImapCredentialsInput) (*models.Connection, error) {
 	if strings.TrimSpace(in.ConnectionID) == "" {
 		return nil, fmt.Errorf("%w: connection_id is required", ErrInvalid)
@@ -771,19 +822,28 @@ func (e *Engine) UpdateImapCredentials(ctx context.Context, actor Actor, in Upda
 	if !ok {
 		return nil, fmt.Errorf("%w: provider imap is not configured", ErrInvalid)
 	}
-	raw, err := e.Crypto.Decrypt(conn.AccessTokenCipher)
-	if err != nil {
+	config, cfgErr := decodeImapConfig(conn)
+	if cfgErr != nil {
+		return nil, fmt.Errorf("%w: stored imap configuration unreadable", ErrProvider)
+	}
+	oldSecretRaw, secretErr := e.loadCredential(ctx, conn)
+	if secretErr != nil {
+		if errors.Is(secretErr, ErrCredentialNotFound) {
+			return nil, fmt.Errorf("%w: stored imap credentials unreadable", ErrProvider)
+		}
+		return nil, secretErr
+	}
+	secret, decErr := decodeImapSecret(oldSecretRaw)
+	if decErr != nil {
 		return nil, fmt.Errorf("%w: stored imap credentials unreadable", ErrProvider)
 	}
-	var creds providers.ImapCredentials
-	if unmarshalErr := json.Unmarshal([]byte(raw), &creds); unmarshalErr != nil {
-		return nil, fmt.Errorf("%w: stored imap credentials invalid", ErrProvider)
-	}
+	creds := config.WithSecret(secret)
 	mergeImapCredentials(&creds, in)
-	address, credsRaw, err := e.verifyImapCredentials(ctx, prov, &creds)
+	address, verifiedCreds, err := e.verifyImapCredentials(ctx, prov, &creds)
 	if err != nil {
 		return nil, err
 	}
+	creds = *verifiedCreds
 	if !strings.EqualFold(address, conn.Address) {
 		existing, findErr := e.Store.FindActiveConnectionByAddress(e.sys(ctx, "check imap address"), conn.ProfileID, models.ProviderImap, address)
 		if findErr == nil && existing.ID != conn.ID {
@@ -793,26 +853,35 @@ func (e *Engine) UpdateImapCredentials(ctx context.Context, actor Actor, in Upda
 			return nil, findErr
 		}
 	}
-	accessCipher, err := e.Crypto.Encrypt(string(credsRaw))
+	imapConfig, err := encodeImapConfig(&creds)
+	if err != nil {
+		return nil, err
+	}
+	secretJSON, err := encodeImapSecret(&creds)
 	if err != nil {
 		return nil, err
 	}
 	now := e.now()
+	sys := e.sys(ctx, "update imap credentials")
+	if err = e.putCredential(sys, conn, secretJSON); err != nil {
+		return nil, err
+	}
 	wasStatus := conn.Status
 	fields := map[string]any{
-		"access_token_cipher":  accessCipher,
-		"refresh_token_cipher": "",
-		"token_expires_at":     nil,
-		"address":              address,
-		"status":               models.StatusActive,
-		"last_error_code":      "",
-		"verified_at":          now,
+		"imap_config":      imapConfig,
+		"token_expires_at": nil,
+		"address":          address,
+		"status":           models.StatusActive,
+		"last_error_code":  "",
+		"verified_at":      now,
 	}
-	if updateErr := e.Store.UpdateConnection(e.sys(ctx, "update imap credentials"), conn.ID, now, fields); updateErr != nil {
+	if updateErr := e.Store.UpdateConnection(sys, conn.ID, now, fields); updateErr != nil {
+		if restoreErr := e.putCredential(sys, conn, oldSecretRaw); restoreErr != nil {
+			util.Log(ctx).WithError(restoreErr).Warn("failed to restore imap credentials after connection update failure")
+		}
 		return nil, updateErr
 	}
-	conn.AccessTokenCipher = accessCipher
-	conn.RefreshTokenCipher = ""
+	conn.ImapConfig = imapConfig
 	conn.TokenExpiresAt = nil
 	conn.Address = address
 	conn.Status = models.StatusActive
@@ -838,29 +907,22 @@ type ImapConnectionSettings struct {
 	SMTPUsername string
 }
 
-// ImapSettings decrypts only non-secret fields for display. Passwords are never
-// returned and decrypt failures simply hide the optional settings.
+// ImapSettings returns only the non-secret configuration stored on the
+// connection. Passwords live in the Settings Service and are never included.
 func (e *Engine) ImapSettings(conn *models.Connection) *ImapConnectionSettings {
-	if e == nil || e.Crypto == nil || conn == nil || conn.Provider != models.ProviderImap || conn.AccessTokenCipher == "" {
-		return nil
-	}
-	raw, err := e.Crypto.Decrypt(conn.AccessTokenCipher)
+	config, err := decodeImapConfig(conn)
 	if err != nil {
 		return nil
 	}
-	var creds providers.ImapCredentials
-	if err := json.Unmarshal([]byte(raw), &creds); err != nil {
-		return nil
-	}
 	return &ImapConnectionSettings{
-		IMAPHost:     creds.IMAPHost,
-		IMAPPort:     creds.IMAPPort,
-		IMAPTLSMode:  creds.IMAPTLSMode,
-		Username:     creds.Username,
-		SMTPHost:     creds.SMTPHost,
-		SMTPPort:     creds.SMTPPort,
-		SMTPTLSMode:  creds.SMTPTLSMode,
-		SMTPUsername: creds.SMTPUsername,
+		IMAPHost:     config.IMAPHost,
+		IMAPPort:     config.IMAPPort,
+		IMAPTLSMode:  config.IMAPTLSMode,
+		Username:     config.Username,
+		SMTPHost:     config.SMTPHost,
+		SMTPPort:     config.SMTPPort,
+		SMTPTLSMode:  config.SMTPTLSMode,
+		SMTPUsername: config.SMTPUsername,
 	}
 }
 
@@ -912,20 +974,16 @@ func (e *Engine) CompleteOAuth(ctx context.Context, providerName, state, code, o
 	if address == "" {
 		return "", fmt.Errorf("%w: provider returned no address", ErrProvider)
 	}
-	accessCipher, encryptErr := e.Crypto.Encrypt(tokens.AccessToken)
+	credentialJSON, encryptErr := encodeOAuthCredential(tokens.AccessToken, tokens.RefreshToken)
 	if encryptErr != nil {
 		return "", encryptErr
-	}
-	refreshCipher, encryptRefreshErr := e.Crypto.Encrypt(tokens.RefreshToken)
-	if encryptRefreshErr != nil {
-		return "", encryptRefreshErr
 	}
 	scopeRaw, _ := json.Marshal(tokens.Scopes)
 	if len(tokens.Scopes) == 0 {
 		scopeRaw = []byte("[]")
 	}
 	sys := e.sys(ctx, "complete oauth connection")
-	conn, emitConnected, upsertErr := e.upsertOAuthConnection(sys, stateRow, address, tokens, accessCipher, refreshCipher, scopeRaw, now)
+	conn, emitConnected, upsertErr := e.upsertOAuthConnection(sys, stateRow, address, tokens, credentialJSON, scopeRaw, now)
 	if upsertErr != nil {
 		return "", upsertErr
 	}
@@ -958,7 +1016,7 @@ func (e *Engine) upsertOAuthConnection(
 	stateRow *models.OAuthState,
 	address string,
 	tokens providers.Tokens,
-	accessCipher, refreshCipher string,
+	credentialJSON string,
 	scopeRaw []byte,
 	now time.Time,
 ) (*models.Connection, bool, error) {
@@ -975,31 +1033,31 @@ func (e *Engine) upsertOAuthConnection(
 			Status:             models.StatusActive,
 			ProviderScopes:     string(scopeRaw),
 			BackfillWindowDays: stateRow.BackfillWindowDays,
-			AccessTokenCipher:  accessCipher,
-			RefreshTokenCipher: refreshCipher,
 			VerifiedAt:         &now,
 		}
 		if !tokens.ExpiresAt.IsZero() {
 			expires := tokens.ExpiresAt.UTC()
 			conn.TokenExpiresAt = &expires
 		}
+		if err := e.putCredential(sys, conn, credentialJSON); err != nil {
+			return nil, false, err
+		}
 		if createErr := e.Store.CreateConnection(sys, conn); createErr != nil {
+			_ = e.deleteCredential(sys, conn)
 			return nil, false, createErr
 		}
 		return conn, true, nil
 	}
+	if err := e.putCredential(sys, conn, credentialJSON); err != nil {
+		return nil, false, err
+	}
 	emitConnected := conn.Status != models.StatusActive
 	fields := map[string]any{
-		"access_token_cipher":  accessCipher,
 		"provider_scopes":      string(scopeRaw),
 		"status":               models.StatusActive,
 		"last_error_code":      "",
 		"verified_at":          conn.VerifiedAt,
 		"backfill_window_days": stateRow.BackfillWindowDays,
-	}
-	if refreshCipher != "" {
-		fields["refresh_token_cipher"] = refreshCipher
-		conn.RefreshTokenCipher = refreshCipher
 	}
 	if tokens.ExpiresAt.IsZero() {
 		fields["token_expires_at"] = nil
@@ -1016,7 +1074,6 @@ func (e *Engine) upsertOAuthConnection(
 	if updateErr := e.Store.UpdateConnection(sys, conn.ID, now, fields); updateErr != nil {
 		return nil, false, updateErr
 	}
-	conn.AccessTokenCipher = accessCipher
 	conn.ProviderScopes = string(scopeRaw)
 	conn.Status = models.StatusActive
 	conn.LastErrorCode = ""
@@ -1140,12 +1197,15 @@ func (e *Engine) DisconnectConnection(ctx context.Context, actor Actor, connecti
 		return conn, nil
 	}
 	now := e.now()
-	if err := e.Store.RevokeConnection(e.sys(ctx, "disconnect mailbox"), conn.ID, now); err != nil {
+	sys := e.sys(ctx, "disconnect mailbox")
+	if err := e.deleteCredential(sys, conn); err != nil {
+		return nil, err
+	}
+	if err := e.Store.RevokeConnection(sys, conn.ID, now); err != nil {
 		return nil, err
 	}
 	conn.Status = models.StatusRevoked
-	conn.AccessTokenCipher = ""
-	conn.RefreshTokenCipher = ""
+	conn.ImapConfig = ""
 	conn.TokenExpiresAt = nil
 	conn.SyncCursor = ""
 	e.addConnectionEvent(ctx, conn, models.EventConnectionDisconnected, fmt.Sprintf("%s:disconnected:%d", conn.ID, now.UnixNano()), map[string]any{"provider": conn.Provider}, now)

@@ -11,8 +11,9 @@ import (
 	"github.com/pitabwire/util"
 )
 
-// Crypto encrypts provider tokens, PKCE verifiers and the short-lived body
-// cache with AES-256-GCM. Raw tokens never leave the service.
+// Crypto encrypts transient local data only: the OAuth PKCE verifier and the
+// short-lived message body cache. Mailbox credentials (OAuth tokens and
+// IMAP/SMTP passwords) are stored in the Settings Service, not here.
 type Crypto struct {
 	key []byte
 }

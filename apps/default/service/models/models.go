@@ -35,8 +35,9 @@ const (
 	EventMessageDeleted         = "message.deleted"
 )
 
-// Connection is one connected mailbox owned by a profile. OAuth tokens are
-// encrypted with the service key; raw tokens are never returned by any API.
+// Connection is one connected mailbox owned by a profile. OAuth tokens and
+// IMAP/SMTP passwords are secret settings in the Settings Service, keyed by
+// the connection; they are never stored on this row or returned by any API.
 type Connection struct {
 	data.BaseModel
 	ProfileID          string     `gorm:"type:varchar(80);not null;index"`
@@ -45,8 +46,7 @@ type Connection struct {
 	Status             string     `gorm:"type:varchar(20);not null"`
 	ProviderScopes     string     `gorm:"type:jsonb;not null;default:'[]'"`
 	BackfillWindowDays int        `gorm:"not null;default:90"`
-	AccessTokenCipher  string     `gorm:"type:text;not null;default:''"`
-	RefreshTokenCipher string     `gorm:"type:text;not null;default:''"`
+	ImapConfig         string     `gorm:"type:jsonb;not null;default:'{}'"`
 	TokenExpiresAt     *time.Time `gorm:"column:token_expires_at"`
 	SyncCursor         string     `gorm:"type:text;not null;default:''"`
 	LastSyncAt         *time.Time `gorm:"column:last_sync_at"`

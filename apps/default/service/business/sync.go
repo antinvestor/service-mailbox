@@ -186,35 +186,66 @@ func (e *Engine) markConnectionError(ctx context.Context, conn *models.Connectio
 	conn.LastErrorCode = code
 }
 
-// accessTokenFor decrypts the access token and refreshes it when near expiry.
+// accessTokenFor loads the connection credentials from the Settings Service
+// and refreshes the OAuth token when it is near expiry. Refreshed tokens are
+// saved back to the Settings Service before the connection metadata changes.
 func (e *Engine) accessTokenFor(ctx context.Context, conn *models.Connection) (string, *models.Connection, error) {
 	now := e.now()
-	access, err := e.Crypto.Decrypt(conn.AccessTokenCipher)
+	raw, err := e.loadCredential(ctx, conn)
 	if err != nil {
-		return "", conn, fmt.Errorf("%w: stored token unreadable", ErrProvider)
-	}
-	expiring := access == "" || (conn.TokenExpiresAt != nil && !conn.TokenExpiresAt.After(now.Add(time.Minute)))
-	if expiring && conn.RefreshTokenCipher != "" {
-		refresh, decErr := e.Crypto.Decrypt(conn.RefreshTokenCipher)
-		if decErr != nil || refresh == "" {
+		if errors.Is(err, ErrCredentialNotFound) {
 			e.markConnectionError(ctx, conn, now, models.StatusError, "auth_refresh_failed")
-			return "", conn, fmt.Errorf("%w: refresh token unreadable", ErrProvider)
+			return "", conn, fmt.Errorf("%w: stored credentials not found", ErrProvider)
 		}
+		return "", conn, err
+	}
+	if conn.Provider == models.ProviderImap {
+		config, cfgErr := decodeImapConfig(conn)
+		if cfgErr != nil {
+			e.markConnectionError(ctx, conn, now, models.StatusError, "auth_refresh_failed")
+			return "", conn, fmt.Errorf("%w: stored imap configuration unreadable", ErrProvider)
+		}
+		secret, secretErr := decodeImapSecret(raw)
+		if secretErr != nil {
+			e.markConnectionError(ctx, conn, now, models.StatusError, "auth_refresh_failed")
+			return "", conn, fmt.Errorf("%w: stored imap credentials unreadable", ErrProvider)
+		}
+		creds, marshalErr := json.Marshal(config.WithSecret(secret))
+		if marshalErr != nil {
+			return "", conn, marshalErr
+		}
+		return string(creds), conn, nil
+	}
+	credential, err := decodeOAuthCredential(raw)
+	if err != nil {
+		e.markConnectionError(ctx, conn, now, models.StatusError, "auth_refresh_failed")
+		return "", conn, fmt.Errorf("%w: stored credentials unreadable", ErrProvider)
+	}
+	access := credential.AccessToken
+	expiring := access == "" || (conn.TokenExpiresAt != nil && !conn.TokenExpiresAt.After(now.Add(time.Minute)))
+	if expiring && credential.RefreshToken != "" {
 		prov, ok := e.provider(conn.Provider)
 		if !ok {
 			e.markConnectionError(ctx, conn, now, models.StatusActive, "unsupported_provider")
 			return "", conn, fmt.Errorf("%w: provider not configured", ErrProvider)
 		}
-		tokens, refreshErr := prov.Refresh(ctx, refresh)
+		tokens, refreshErr := prov.Refresh(ctx, credential.RefreshToken)
 		if refreshErr != nil {
 			e.markConnectionError(ctx, conn, now, models.StatusError, "auth_refresh_failed")
 			return "", conn, fmt.Errorf("%w: token refresh failed", ErrProvider)
 		}
-		accessCipher, encErr := e.Crypto.Encrypt(tokens.AccessToken)
-		if encErr != nil {
-			return "", conn, encErr
+		nextRefresh := tokens.RefreshToken
+		if nextRefresh == "" {
+			nextRefresh = credential.RefreshToken
 		}
-		fields := map[string]any{"access_token_cipher": accessCipher}
+		updatedRaw, encodeErr := encodeOAuthCredential(tokens.AccessToken, nextRefresh)
+		if encodeErr != nil {
+			return "", conn, encodeErr
+		}
+		if putErr := e.putCredential(ctx, conn, updatedRaw); putErr != nil {
+			return "", conn, putErr
+		}
+		fields := map[string]any{}
 		if !tokens.ExpiresAt.IsZero() {
 			expires := tokens.ExpiresAt.UTC()
 			fields["token_expires_at"] = expires
@@ -223,22 +254,16 @@ func (e *Engine) accessTokenFor(ctx context.Context, conn *models.Connection) (s
 			fields["token_expires_at"] = nil
 			conn.TokenExpiresAt = nil
 		}
-		if tokens.RefreshToken != "" {
-			refreshCipher, encRefreshErr := e.Crypto.Encrypt(tokens.RefreshToken)
-			if encRefreshErr == nil {
-				fields["refresh_token_cipher"] = refreshCipher
-				conn.RefreshTokenCipher = refreshCipher
+		if len(tokens.Scopes) > 0 {
+			scopeRaw, _ := json.Marshal(tokens.Scopes)
+			fields["provider_scopes"] = string(scopeRaw)
+			conn.ProviderScopes = string(scopeRaw)
+		}
+		if len(fields) > 0 {
+			if updateErr := e.Store.UpdateConnection(e.sys(ctx, "refresh mailbox token"), conn.ID, now, fields); updateErr != nil {
+				return "", conn, updateErr
 			}
 		}
-		if len(tokens.Scopes) > 0 {
-			raw, _ := json.Marshal(tokens.Scopes)
-			fields["provider_scopes"] = string(raw)
-			conn.ProviderScopes = string(raw)
-		}
-		if err := e.Store.UpdateConnection(e.sys(ctx, "refresh mailbox token"), conn.ID, now, fields); err != nil {
-			return "", conn, err
-		}
-		conn.AccessTokenCipher = accessCipher
 		access = tokens.AccessToken
 	}
 	if access == "" {

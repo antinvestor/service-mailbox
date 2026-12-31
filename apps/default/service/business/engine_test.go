@@ -299,16 +299,90 @@ func (f *fakeEmitter) snapshot() []emittedEvent {
 	return out
 }
 
+// memoryCredentialStore is the test double for the Settings Service secret
+// store. Production uses business.SettingsCredentialStore.
+type memoryCredentialStore struct {
+	mu     sync.Mutex
+	values map[string]string
+}
+
+func newMemoryCredentialStore() *memoryCredentialStore {
+	return &memoryCredentialStore{values: map[string]string{}}
+}
+
+func memoryCredentialKey(conn *models.Connection) string {
+	return conn.TenantID + "/" + conn.PartitionID + "/" + conn.ID
+}
+
+func (m *memoryCredentialStore) Put(_ context.Context, conn *models.Connection, value string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.values[memoryCredentialKey(conn)] = value
+	return nil
+}
+
+func (m *memoryCredentialStore) Get(_ context.Context, conn *models.Connection) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	value, ok := m.values[memoryCredentialKey(conn)]
+	if !ok {
+		return "", business.ErrCredentialNotFound
+	}
+	return value, nil
+}
+
+func (m *memoryCredentialStore) Delete(_ context.Context, conn *models.Connection) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.values, memoryCredentialKey(conn))
+	return nil
+}
+
+func (m *memoryCredentialStore) value(conn *models.Connection) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	value, ok := m.values[memoryCredentialKey(conn)]
+	return value, ok
+}
+
+func credentialStoreFor(t *testing.T, engine *business.Engine) *memoryCredentialStore {
+	t.Helper()
+	store, ok := engine.Credentials.(*memoryCredentialStore)
+	require.True(t, ok)
+	return store
+}
+
+func storedOAuth(t *testing.T, engine *business.Engine, conn *models.Connection) (string, string) {
+	t.Helper()
+	raw, ok := credentialStoreFor(t, engine).value(conn)
+	require.True(t, ok, "oauth credential must be stored")
+	var value map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &value))
+	access, _ := value["access_token"].(string)
+	refresh, _ := value["refresh_token"].(string)
+	return access, refresh
+}
+
+func storedImapSecret(t *testing.T, engine *business.Engine, conn *models.Connection) providers.ImapSecret {
+	t.Helper()
+	raw, ok := credentialStoreFor(t, engine).value(conn)
+	require.True(t, ok, "imap password must be stored")
+	var secret providers.ImapSecret
+	require.NoError(t, json.Unmarshal([]byte(raw), &secret))
+	return secret
+}
+
 func (s *EngineSuite) newEngine(providersMap map[string]providers.Provider, emitter business.Emitter) *business.Engine {
 	crypto, err := business.NewCrypto(testEncryptionKey)
 	require.NoError(s.T(), err)
 	clock := &s.clock
 	return &business.Engine{
-		Store:     s.store,
-		Crypto:    crypto,
-		Providers: providersMap,
-		Emitter:   emitter,
-		Now:       func() time.Time { return *clock },
+		Store:       s.store,
+		Crypto:      crypto,
+		Credentials: newMemoryCredentialStore(),
+		Providers:   providersMap,
+		Emitter:     emitter,
+		Now:         func() time.Time { return *clock },
 		Config: business.Config{
 			ForwardingDomain:    "mailbox.test",
 			BodyCacheTTL:        24 * time.Hour,
@@ -418,13 +492,8 @@ func (s *EngineSuite) TestOAuthConnectionGrantAndAccess() {
 	require.NotNil(s.T(), conn.VerifiedAt)
 	require.Equal(s.T(), connID, conn.ID)
 	require.Equal(s.T(), "candidate@example.com", conn.Address)
-	require.NotEqual(s.T(), "access-code-1", conn.AccessTokenCipher)
-	require.NotEqual(s.T(), "refresh-code-1", conn.RefreshTokenCipher)
-	access, err := engine.Crypto.Decrypt(conn.AccessTokenCipher)
-	require.NoError(s.T(), err)
+	access, refresh := storedOAuth(s.T(), engine, conn)
 	require.Equal(s.T(), "access-code-1", access)
-	refresh, err := engine.Crypto.Decrypt(conn.RefreshTokenCipher)
-	require.NoError(s.T(), err)
 	require.Equal(s.T(), "refresh-code-1", refresh)
 
 	// Grant is owner-bound and records purpose/scopes.
@@ -647,8 +716,8 @@ func (s *EngineSuite) TestConnectionLifecyclePauseResumeDisconnect() {
 	require.Contains(s.T(), emitter.topics(), "mailbox.v1.connection.disconnected")
 	stored, err := engine.Store.Connection(business.SystemScope(ctx, "test read"), connID)
 	require.NoError(s.T(), err)
-	require.Empty(s.T(), stored.AccessTokenCipher)
-	require.Empty(s.T(), stored.RefreshTokenCipher)
+	_, stillStored := credentialStoreFor(s.T(), engine).value(stored)
+	require.False(s.T(), stillStored, "disconnect erases credentials from the secret store")
 	grants, err := engine.ListGrants(ctx, s.actor("user-3"), "user-3", "")
 	require.NoError(s.T(), err)
 	require.Len(s.T(), grants, 1, "grant history stays visible as revoked")
@@ -772,9 +841,9 @@ func (s *EngineSuite) TestRunSyncRefreshAndErrors() {
 	require.Equal(s.T(), "refreshed-access", prov.lastToken)
 	conn, err := engine.GetConnection(ctx, s.serviceActor("svc-cv"), connID)
 	require.NoError(s.T(), err)
-	access, err := engine.Crypto.Decrypt(conn.AccessTokenCipher)
-	require.NoError(s.T(), err)
+	access, refresh := storedOAuth(s.T(), engine, conn)
 	require.Equal(s.T(), "refreshed-access", access)
+	require.Equal(s.T(), "refresh-code-user-6", refresh)
 
 	// A provider auth rejection marks the connection errored and is reported.
 	prov.listErr = &providers.StatusError{StatusCode: 401}
@@ -877,22 +946,19 @@ func (s *EngineSuite) TestIMAPConnectionCredentialLifecycle() {
 	require.Equal(s.T(), models.StatusActive, grant.Status)
 	require.Equal(s.T(), "svc-cv", grant.OwnerSubject)
 	require.Equal(s.T(), []string{"imap.read", "imap.draft"}, decodeAddresses(conn.ProviderScopes))
-	require.NotContains(s.T(), conn.AccessTokenCipher, "app-password")
-	require.Empty(s.T(), conn.RefreshTokenCipher)
+	require.NotContains(s.T(), conn.ImapConfig, "app-password")
+	require.Contains(s.T(), conn.ImapConfig, host)
 	require.Nil(s.T(), conn.TokenExpiresAt)
-	decrypted, err := engine.Crypto.Decrypt(conn.AccessTokenCipher)
-	require.NoError(s.T(), err)
-	var storedCreds providers.ImapCredentials
-	require.NoError(s.T(), json.Unmarshal([]byte(decrypted), &storedCreds))
-	require.Equal(s.T(), "app-password", storedCreds.Password)
+	require.Equal(s.T(), "app-password", storedImapSecret(s.T(), engine, conn).Password)
 	require.Len(s.T(), emitter.snapshot(), 1, "new connection emits connected once")
 
 	// Export never carries credentials.
 	export, err := engine.ExportProfileData(ctx, s.actor("user-imap"), "user-imap")
 	require.NoError(s.T(), err)
 	require.Len(s.T(), export.Connections, 1)
-	require.Empty(s.T(), export.Connections[0].AccessTokenCipher)
-	require.Empty(s.T(), export.Connections[0].RefreshTokenCipher)
+	exportedJSON, err := json.Marshal(export)
+	require.NoError(s.T(), err)
+	require.NotContains(s.T(), string(exportedJSON), "app-password")
 
 	// Sync and body fetch work through the generic adapter.
 	summary, err := engine.RunSync(ctx, conn.ID, 0)
@@ -920,9 +986,7 @@ func (s *EngineSuite) TestIMAPConnectionCredentialLifecycle() {
 		ConnectionID: conn.ID, Password: "wrong-password",
 	})
 	require.ErrorIs(s.T(), err, business.ErrProvider)
-	stored, err := engine.Store.Connection(business.SystemScope(ctx, "test read"), conn.ID)
-	require.NoError(s.T(), err)
-	require.Equal(s.T(), conn.AccessTokenCipher, stored.AccessTokenCipher)
+	require.Equal(s.T(), "app-password", storedImapSecret(s.T(), engine, conn).Password)
 
 	// Rotating the app password re-encrypts and verifies against the server.
 	rotatedServerUser := imapmemserver.NewUser("candidate@example.com", "rotated-password")
@@ -934,12 +998,8 @@ func (s *EngineSuite) TestIMAPConnectionCredentialLifecycle() {
 	})
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), models.StatusActive, rotated.Status)
-	rotatedRaw, err := engine.Crypto.Decrypt(rotated.AccessTokenCipher)
-	require.NoError(s.T(), err)
-	require.NotContains(s.T(), rotatedRaw, "app-password")
-	var rotatedCreds providers.ImapCredentials
-	require.NoError(s.T(), json.Unmarshal([]byte(rotatedRaw), &rotatedCreds))
-	require.Equal(s.T(), "rotated-password", rotatedCreds.Password)
+	require.NotContains(s.T(), rotated.ImapConfig, "rotated-password")
+	require.Equal(s.T(), "rotated-password", storedImapSecret(s.T(), engine, rotated).Password)
 
 	// Other users cannot rotate these credentials.
 	_, err = engine.UpdateImapCredentials(ctx, s.actor("other-user"), business.UpdateImapCredentialsInput{
@@ -967,7 +1027,9 @@ func (s *EngineSuite) TestIMAPConnectionCredentialLifecycle() {
 	require.NoError(s.T(), err)
 	disconnected, err := engine.Store.Connection(business.SystemScope(ctx, "test read"), conn.ID)
 	require.NoError(s.T(), err)
-	require.Empty(s.T(), disconnected.AccessTokenCipher)
+	require.Nil(s.T(), engine.ImapSettings(disconnected))
+	_, stillStored := credentialStoreFor(s.T(), engine).value(disconnected)
+	require.False(s.T(), stillStored, "disconnect erases the IMAP password setting")
 }
 
 func (s *EngineSuite) TestSuiteIsWired() {
