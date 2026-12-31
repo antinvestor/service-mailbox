@@ -51,6 +51,12 @@ func foldedBase64(text string) string {
 // buildPlainTextRFC822 builds a simple text/plain message for providers that
 // accept raw RFC 822 (for example Gmail drafts).
 func buildPlainTextRFC822(from string, in DraftInput, inReplyTo, references string) (string, error) {
+	return buildPlainTextRFC822WithID(from, in, inReplyTo, references, "")
+}
+
+// buildPlainTextRFC822WithID builds a raw text/plain message with an optional
+// RFC 5322 Message-ID header (used by IMAP draft lookup and threading).
+func buildPlainTextRFC822WithID(from string, in DraftInput, inReplyTo, references, messageID string) (string, error) {
 	to, err := normaliseAddressList(in.ToAddresses)
 	if err != nil {
 		return "", err
@@ -78,7 +84,14 @@ func buildPlainTextRFC822(from string, in DraftInput, inReplyTo, references stri
 	if err != nil {
 		return "", err
 	}
-	headers := make([]string, 0, 11)
+	messageID, err = safeHeaderValue(messageID)
+	if err != nil {
+		return "", err
+	}
+	headers := make([]string, 0, 12)
+	if messageID != "" {
+		headers = append(headers, "Message-ID: "+messageID)
+	}
 	if from != "" {
 		fromHeader, fromErr := safeHeaderValue(from)
 		if fromErr != nil {

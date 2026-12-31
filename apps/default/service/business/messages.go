@@ -424,6 +424,12 @@ func (e *Engine) ExportProfileData(ctx context.Context, actor Actor, profileID s
 	if err != nil {
 		return nil, err
 	}
+	for i := range connections {
+		// Never export provider credentials or refresh state.
+		connections[i].AccessTokenCipher = ""
+		connections[i].RefreshTokenCipher = ""
+		connections[i].TokenExpiresAt = nil
+	}
 	for i := range messages {
 		// Export metadata and derived signals; never export the transient body cache or tokens.
 		messages[i].BodyCipher = ""

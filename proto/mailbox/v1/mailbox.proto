@@ -14,6 +14,7 @@ enum Provider {
   PROVIDER_GMAIL = 1;
   PROVIDER_MICROSOFT = 2;
   PROVIDER_FORWARDING = 3;
+  PROVIDER_IMAP = 4;
 }
 
 // ConnectionStatus is the lifecycle state of one connected mailbox.
@@ -79,6 +80,23 @@ message MailboxConnection {
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
   bool verified = 12;
+  // Non-secret IMAP/SMTP server settings for user-facing management. Passwords
+  // are write-only and are never returned by any RPC.
+  ImapConnectionInfo imap = 13;
+}
+
+// ImapConnectionInfo is the safe, non-secret configuration of an IMAP/SMTP
+// connection. Passwords are never included.
+message ImapConnectionInfo {
+  string imap_host = 1;
+  int32 imap_port = 2;
+  string imap_tls_mode = 3;
+  string username = 4;
+  string smtp_host = 5;
+  int32 smtp_port = 6;
+  string smtp_tls_mode = 7;
+  string smtp_username = 8;
+  bool smtp_configured = 9;
 }
 
 // MailboxMessage is normalized message metadata. body_text is populated only by
@@ -214,6 +232,58 @@ message StartConnectionResponse {
   google.protobuf.Timestamp expires_at = 3;
   string connection_id = 4;
   string forwarding_address = 5;
+}
+
+// ConnectImap connects a standard IMAP/SMTP mailbox with an app password (or
+// provider-issued password). The service verifies IMAP login before storing
+// the encrypted credentials; credentials are never returned by any API and can
+// be rotated with UpdateImapCredentials. SMTP settings are stored for the
+// separately consented send capability; sending is not exposed yet.
+message ConnectImapRequest {
+  string profile_id = 1;
+  string consumer = 2;
+  string purpose = 3;
+  repeated string scopes = 4;
+  string imap_host = 5;
+  int32 imap_port = 6;
+  // "tls" (default, 993), "starttls" (143) or "none" (loopback tests only).
+  string imap_tls_mode = 7;
+  string username = 8;
+  string password = 9;
+  string email_address = 10;
+  string smtp_host = 11;
+  int32 smtp_port = 12;
+  string smtp_tls_mode = 13;
+  string smtp_username = 14;
+  string smtp_password = 15;
+  int32 backfill_window_days = 16;
+}
+
+message ConnectImapResponse {
+  MailboxConnection connection = 1;
+  MailboxGrant grant = 2;
+}
+
+// UpdateImapCredentials rotates the encrypted IMAP/SMTP credentials of an
+// existing IMAP connection after verifying the IMAP login. Empty fields keep
+// their current values; password/smtp_password are write-only.
+message UpdateImapCredentialsRequest {
+  string connection_id = 1;
+  string imap_host = 2;
+  int32 imap_port = 3;
+  string imap_tls_mode = 4;
+  string username = 5;
+  string password = 6;
+  string email_address = 7;
+  string smtp_host = 8;
+  int32 smtp_port = 9;
+  string smtp_tls_mode = 10;
+  string smtp_username = 11;
+  string smtp_password = 12;
+}
+
+message UpdateImapCredentialsResponse {
+  MailboxConnection connection = 1;
 }
 
 message ListConnectionsRequest {
@@ -419,6 +489,12 @@ service MailboxService {
     ]
   };
   rpc StartConnection(StartConnectionRequest) returns (StartConnectionResponse) {
+    option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
+  }
+  rpc ConnectImap(ConnectImapRequest) returns (ConnectImapResponse) {
+    option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
+  }
+  rpc UpdateImapCredentials(UpdateImapCredentialsRequest) returns (UpdateImapCredentialsResponse) {
     option (common.v1.method_permissions) = {permissions: ["connection_manage"]};
   }
   rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse) {

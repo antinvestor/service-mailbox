@@ -71,6 +71,35 @@ Empty `scopes` defaults to the three read-only scopes (`connections.read`, `mess
 
 4. Reconnecting the same address for the same profile reuses the active connection row (updating tokens) and upserts the grant for the calling service subject. A second service gets its own grant only after it runs `StartConnection` and the user completes provider consent again.
 
+## 2.1 Connect a generic IMAP/SMTP mailbox
+
+No browser OAuth round-trip or operator OAuth secret is needed. The consumer backend (or the signed-in user directly) calls `ConnectImap` with an app-specific password:
+
+```json
+{
+  "profile_id": "cand_profile_id",
+  "consumer": "stawi-cv",
+  "purpose": "Understand application updates from email",
+  "scopes": ["mailbox.connections.read", "mailbox.messages.read", "mailbox.events.consume"],
+  "imap_host": "imap.fastmail.com",
+  "imap_port": 993,
+  "imap_tls_mode": "tls",
+  "username": "candidate@example.com",
+  "password": "app-specific-password",
+  "email_address": "candidate@example.com",
+  "smtp_host": "smtp.fastmail.com",
+  "smtp_port": 465,
+  "smtp_tls_mode": "tls",
+  "backfill_window_days": 90
+}
+```
+
+- `imap_port` defaults by TLS mode (`tls` 993, `starttls` 143); `smtp_port` defaults to 465/587 and SMTP username/password default to the IMAP values. `email_address` defaults to username if it is an email address. `imap_tls_mode` `none` is only accepted for loopback test hosts.
+- The service verifies IMAP login (and SMTP login when `smtp_host` is set) before storing anything. The whole credential JSON is encrypted into `mailbox_connections.access_token_cipher`; it is write-only and never returned by any RPC. Responses expose only `connection.imap` (host/port/TLS/username/SMTP host/port/TLS/username/smtp_configured).
+- Repeating `ConnectImap` for the same profile/provider/address reuses the active connection, rotates credentials/scopes and upserts the consumer grant. To rotate a password or server setting later, call `UpdateImapCredentials(connection_id, password|username|imap_host|imap_port|imap_tls_mode|email_address|smtp_*)`; empty fields keep existing values, the new login is verified first, and a failed verification leaves stored credentials untouched. Only the owner or a consumer with the connection's `mailbox.connections.read` grant can rotate.
+- With `mailbox.drafts.write` in `scopes`, the connection also gets provider scopes `imap.read` + `imap.draft`; drafts are appended to the server's `Drafts` mailbox and updated/deleted in place (never sent). SMTP is validated only and no send API exists.
+- `DisconnectConnection` revokes grants and clears the encrypted credential blob. `MAILBOX_IMAP_ALLOWED_HOSTS` can restrict which IMAP/SMTP hostnames are accepted.
+
 ## 3. Forwarding fallback
 
 `StartConnection` with `provider: PROVIDER_FORWARDING` returns:
@@ -162,7 +191,7 @@ Events that fail to publish stay unpublished and are retried by `PublishPending`
 Drafts are a separate opt-in capability; the default connection remains read-only.
 
 - Consumer grant scope: `mailbox.drafts.write` (must be explicitly listed in `StartConnection.scopes`).
-- Provider consent: Gmail requests `gmail.readonly` + `gmail.compose`; Microsoft requests `offline_access User.Read Mail.ReadWrite` (no `Mail.Send`). Existing read-only connections must run `StartConnection` again with the draft scope so provider consent covers drafts.
+- Provider consent: Gmail requests `gmail.readonly` + `gmail.compose`; Microsoft requests `offline_access User.Read Mail.ReadWrite` (no `Mail.Send`); IMAP connections request provider scopes `imap.read` + `imap.draft` (via `ConnectImap` with `mailbox.drafts.write`, or reconnect). Existing read-only connections must reconnect/request drafts so provider scopes cover drafts.
 - RPCs (permission `draft_manage`):
   - `CreateDraft(connection_id, to/cc/bcc, subject, body_text, in_reply_to_message_id?, reply_all?, idempotency_key?)` — creates a provider-side draft. For a reply, recipients and subject default from the original stored message (`Re: ...`, reply-all expands original To/Cc excluding the mailbox address); the provider thread/reply headers are preserved.
   - `UpdateDraft(draft_id, to/cc/bcc, subject, body_text)` — updates the provider draft and local copy.
@@ -192,9 +221,9 @@ When a provider reports `401/403`, the connection moves to `error` (`last_error_
 
 ## 6. Privacy, revocation, export and erase
 
-- `ExportProfileData(profile_id)` returns connections, grants, message metadata and events. It never returns tokens, PKCE verifiers or cached bodies.
+- `ExportProfileData(profile_id)` returns connections, grants, message metadata, drafts (metadata, body omitted) and events. It never returns OAuth tokens, IMAP/SMTP encrypted credentials, PKCE verifiers or cached bodies.
 - `DeleteProfileData(profile_id)` hard-deletes mailbox connections, grants, OAuth states, messages, drafts and events for that profile. A consumer that derived data from the stream must delete its own derived rows on its own account deletion path (for Stawi CV that means `email_application_signal` rows).
-- `DisconnectConnection(connection_id)` revokes provider tokens (logical revoke + clears stored ciphertext; providers are read-only so no send scopes exist), revokes active grants, clears cached bodies, emits `connection.disconnected`, and keeps connection metadata as `revoked`.
+- `DisconnectConnection(connection_id)` revokes provider tokens or clears the encrypted IMAP credential blob (providers are read-only so no send scopes exist), revokes active grants, clears cached bodies, emits `connection.disconnected`, and keeps connection metadata as `revoked`.
 - `RevokeGrant(grant_id)` stops one consumer; the user and other granted consumers keep their access, including draft capability.
 - `PauseConnection`/`ResumeConnection` stop/restart sync without revoking the grant.
 

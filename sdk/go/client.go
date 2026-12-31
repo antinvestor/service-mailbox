@@ -92,6 +92,34 @@ func (c *Client) StartConnection(ctx context.Context, provider mailboxv1.Provide
 	})
 }
 
+// ConnectImap connects an app-password IMAP/SMTP mailbox. It fills the caller's
+// configured profile/consumer/purpose defaults when the request leaves them
+// empty. Passwords are write-only and never returned by the service.
+func (c *Client) ConnectImap(ctx context.Context, req *mailboxv1.ConnectImapRequest) (*mailboxv1.ConnectImapResponse, error) {
+	if req == nil {
+		req = &mailboxv1.ConnectImapRequest{}
+	}
+	if req.GetProfileId() == "" {
+		req.ProfileId = c.cfg.ProfileID
+	}
+	if req.GetConsumer() == "" {
+		req.Consumer = c.cfg.Consumer
+	}
+	if req.GetPurpose() == "" {
+		req.Purpose = c.cfg.Purpose
+	}
+	return c.api.ConnectImap(ctx, req)
+}
+
+// UpdateImapCredentials rotates server settings or app passwords for an IMAP
+// connection. Empty fields keep their current values.
+func (c *Client) UpdateImapCredentials(ctx context.Context, req *mailboxv1.UpdateImapCredentialsRequest) (*mailboxv1.UpdateImapCredentialsResponse, error) {
+	if req == nil {
+		req = &mailboxv1.UpdateImapCredentialsRequest{}
+	}
+	return c.api.UpdateImapCredentials(ctx, req)
+}
+
 func (c *Client) ListConnections(ctx context.Context, includeRevoked bool) (*mailboxv1.ListConnectionsResponse, error) {
 	return c.api.ListConnections(ctx, &mailboxv1.ListConnectionsRequest{
 		ProfileId: c.cfg.ProfileID, IncludeRevoked: includeRevoked,

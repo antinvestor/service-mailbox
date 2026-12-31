@@ -13,6 +13,7 @@ type MailboxConfig struct {
 	ForwardingDomain string `env:"MAILBOX_FORWARDING_DOMAIN" envDefault:"mailbox.stawi.org"`
 
 	AllowedReturnHosts string `env:"MAILBOX_ALLOWED_RETURN_HOSTS" envDefault:""`
+	AllowedImapHosts   string `env:"MAILBOX_IMAP_ALLOWED_HOSTS" envDefault:""`
 
 	GmailClientID     string `env:"MAILBOX_GMAIL_CLIENT_ID" envDefault:""`
 	GmailClientSecret string `env:"MAILBOX_GMAIL_CLIENT_SECRET" envDefault:""`
